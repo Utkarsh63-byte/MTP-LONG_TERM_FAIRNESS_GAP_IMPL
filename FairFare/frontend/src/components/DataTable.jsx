@@ -1,9 +1,16 @@
 import { fmtNumber, fmtPct, groupName } from '../lib/format';
 
+// Column names for the computed tables (the Learn guide). The thesis's money numbers per
+// driver are value (what trips were worth minus the empty drives), not take-home pay.
 const LABELS = {
-  pickup_km: 'Pickup km', hours: 'Hours', earned: 'Earned', earnings: 'Earnings', rate: 'Per hour',
-  value: 'Value', pay_penalty: 'Pay penalty', access_penalty: 'Access penalty', future: 'Future',
-  score: 'Score', busy_share: 'Busy share', group: 'Group', group_name: 'Group', driver: 'Driver', name: 'Driver',
+  pickup_km: 'Pickup km', hours: 'Hours', hours_week: 'Hours this week',
+  earned: 'Value so far', earnings: 'Value so far', earned_week: 'Value this week', rate: 'Value per hour',
+  value: 'Value', trip_value: 'Trip value', deadhead_cost: 'Empty drive cost',
+  pay_penalty: 'Pay penalty', pay_within: 'Pay penalty, within groups', pay_between: 'Pay penalty, between groups',
+  access_penalty: 'Access penalty', future: 'Future value', score: 'Score',
+  busy_share: 'Busy share', busy_hours: 'Busy hours', idle_hours: 'Idle hours',
+  occupancy_slots: 'Busy time (five-minute slots)',
+  group: 'Group', group_name: 'Group', driver: 'Driver', name: 'Driver',
 };
 
 export function headerLabel(key) {

@@ -1,12 +1,13 @@
 import { useRef } from 'react';
-import { ArrowRight, Check, Clock, MapPin, MapPinned, Search, Sparkles, Star, TrafficCone, UserRound, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Info, MapPin, MapPinned, Search, Sparkles, Star, TrafficCone, X } from 'lucide-react';
 import { Avatar } from '../../components/Avatar';
 import { ErrorBox } from '../../components/ErrorBox';
 import { Skeleton, Spinner } from '../../components/Skeleton';
 import { Stars } from '../../components/Stars';
 import { LogoMark } from '../../components/Wordmark';
-import { fmtKm, fmtMin, fmtMoney, firstName, splitClock } from '../../lib/format';
+import { fmtKm, fmtKmLong, fmtMin, fmtMoney, firstName, splitClock } from '../../lib/format';
 import { kindIcon } from './PlaceSearch';
+import { ridesPerHourText, ruleName, searchingLine } from './logic';
 
 export function addMinutes(clock, minutes) {
   const { time } = splitClock(clock);
@@ -104,22 +105,27 @@ export function HomeSheet({ clock, pickup, suggestions, demoLine, onWhereTo, onP
           <Clock size={14} /> Now
         </span>
       </button>
-      <ul className="mt-2">
-        {suggestions.map((s) => {
-          const Icon = kindIcon(s.kind);
-          return (
-            <li key={s.name}>
-              <button type="button" onClick={() => onPick(s)} className="flex w-full items-center gap-3.5 py-2.5 text-left">
-                <span className="grid h-10 w-10 place-items-center rounded-full bg-neutral-100"><Icon size={18} /></span>
-                <span className="min-w-0 flex-1 border-b border-neutral-100 pb-2.5 pt-1">
-                  <span className="block truncate text-[15px] font-semibold">{s.name}</span>
-                  <span className="block text-[12.5px] text-neutral-500">Popular this evening</span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      {suggestions.length > 0 && (
+        <section aria-label="Popular from here at this hour" className="mt-3">
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-neutral-400">Popular from here at this hour</h3>
+          <ul className="mt-0.5">
+            {suggestions.map((s) => {
+              const Icon = kindIcon(s.kind);
+              return (
+                <li key={s.name}>
+                  <button type="button" onClick={() => onPick(s)} className="flex w-full items-center gap-3.5 py-2 text-left">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-neutral-100" aria-hidden><Icon size={18} /></span>
+                    <span className="min-w-0 flex-1 border-b border-neutral-100 pb-2 pt-1">
+                      <span className="block truncate text-[15px] font-semibold">{s.name}</span>
+                      <span className="block text-[12.5px] text-neutral-500 tabular">{ridesPerHourText(s.rides_per_hour)}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       <button type="button" onClick={onEditPickup} className="mt-3 flex w-full items-center gap-2 text-[13px] text-neutral-500">
         <MapPin size={14} className="text-neutral-950" />
         Pickup at <span className="font-semibold text-neutral-900">{pickup?.name ?? '…'}</span>
@@ -140,14 +146,17 @@ export function HomeSheet({ clock, pickup, suggestions, demoLine, onWhereTo, onP
 
 /** Search phase, "Choose on the map": the map takes a tap for the field being edited. */
 export function PinSheet({ field, cityName, onBack }) {
-  const what = field === 'pickup' ? 'pickup' : 'drop-off';
+  const pickup = field === 'pickup';
+  const area = `FairFare's ${cityName || 'service'} area`;
   return (
     <div className="animate-fade-in">
       <div className="flex items-start gap-3">
         <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-neutral-950 text-white"><MapPinned size={20} /></span>
         <div className="min-w-0">
-          <h2 className="text-[20px] font-bold leading-tight tracking-tight">Set your {what} on the map</h2>
-          <p className="mt-0.5 text-[13.5px] text-neutral-500">Tap a spot in {cityName || 'the city'} to drop the pin.</p>
+          <h2 className="text-[20px] font-bold leading-tight tracking-tight">Set your {pickup ? 'pickup' : 'drop-off'} on the map</h2>
+          <p className="mt-0.5 text-[13.5px] text-neutral-500">
+            {pickup ? `Tap a spot inside ${area} to drop the pin.` : `Tap a spot to drop the pin. Drop-offs can also be outside ${area}.`}
+          </p>
         </div>
       </div>
       <div className="mt-4"><SecondaryButton onClick={onBack} icon={Search}>Search instead</SecondaryButton></div>
@@ -155,9 +164,29 @@ export function PinSheet({ field, cityName, onBack }) {
   );
 }
 
-export function QuoteSheet({ pickup, dropoff, quote, loading, error, onRetry, onRequest, requesting, requestError, onEdit, currency, clock }) {
+/** "Your driver is chosen by FairFare (hours-aware fairness)" with a link to how that rule works. */
+function ChosenBy({ algorithm, name, learnHref }) {
+  if (!name) return null;
+  return (
+    <div className="mt-3 flex items-center gap-2 text-[12.5px] text-neutral-500">
+      <Sparkles size={13} className="shrink-0 text-accent-600" />
+      <span className="min-w-0 flex-1 leading-snug">Your driver is chosen by {name}</span>
+      {learnHref && (
+        <a href={`${learnHref}#algo-${algorithm}`} target="_blank" rel="noopener noreferrer"
+          aria-label={`How ${name} chooses a driver (opens Learn in a new tab)`}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-neutral-100 text-neutral-700 transition hover:bg-neutral-200">
+          <Info size={14} />
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function QuoteSheet({ pickup, dropoff, quote, loading, error, onRetry, onRequest, requesting, requestError, onEdit, currency, clock, cityName, algorithm, algorithmName, learnHref }) {
   const traffic = quote && quote.traffic_factor > 1.15;
-  const arrive = quote ? addMinutes(clock, (quote.pickup_eta_min ?? 0) + quote.duration_min) : null;
+  const outside = quote && Number.isFinite(quote.dropoff_outside_km) && quote.dropoff_outside_km > 0 ? quote.dropoff_outside_km : null;
+  // the drop-off time only when a free driver is in reach (pickup time + trip time from now)
+  const arrive = quote?.pickup_eta_min != null ? addMinutes(clock, quote.pickup_eta_min + quote.duration_min) : null;
   return (
     <div className="animate-fade-in">
       <button type="button" onClick={onEdit} className="mb-4 w-full rounded-2xl bg-neutral-50 px-4 py-3 text-left ring-1 ring-neutral-200/70">
@@ -176,17 +205,22 @@ export function QuoteSheet({ pickup, dropoff, quote, loading, error, onRetry, on
           <CarArt className="h-11 w-[68px] shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[17px] font-bold tracking-tight">
-                FairFare <span className="inline-flex items-center gap-0.5 text-[12px] font-semibold text-neutral-500"><UserRound size={12} />4</span>
-              </div>
+              <div className="text-[17px] font-bold tracking-tight">FairFare</div>
               <div data-testid="quote-fare" className="text-[19px] font-bold tabular tracking-tight">{fmtMoney(quote.fare, quote.currency || currency)}</div>
             </div>
             <div className="truncate text-[13px] text-neutral-600 tabular">
-              {arrive ? `${arrive} drop-off · ` : ''}
-              {quote.pickup_eta_min != null ? `${fmtMin(quote.pickup_eta_min)} away` : 'no car nearby yet'}
+              {quote.pickup_eta_min != null ? `Nearest free driver ${fmtMin(quote.pickup_eta_min)} away` : 'No free driver within reach right now'}
             </div>
-            <div className="text-[12.5px] text-neutral-500 tabular">{fmtKm(quote.distance_km)} · {fmtMin(quote.duration_min)} trip</div>
+            <div className="truncate text-[12.5px] text-neutral-500 tabular">{`${fmtKm(quote.distance_km)} · ${fmtMin(quote.duration_min)} trip`}</div>
+            {arrive && <div className="truncate text-[12.5px] text-neutral-500 tabular">{`Drop-off about ${arrive}`}</div>}
           </div>
+        </div>
+      )}
+      {quote && <ChosenBy algorithm={algorithm} name={algorithmName} learnHref={learnHref} />}
+      {outside != null && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[12.5px] font-medium leading-snug text-amber-900 ring-1 ring-amber-200">
+          <MapPinned size={15} className="mt-px shrink-0" />
+          <span className="tabular">Drop-off {fmtKmLong(outside)} outside FairFare's {cityName || 'service'} area: the fare covers the drive there</span>
         </div>
       )}
       {traffic && (
@@ -216,21 +250,18 @@ function Radar() {
   );
 }
 
-export function SearchingSheet({ ride, onCancel, currency, offering }) {
+export function SearchingSheet({ ride, onCancel, currency, session }) {
   const offered = ride.status === 'offered';
+  const seconds = session?.offer_timeout_s;
   return (
     <div className="animate-fade-in text-center">
       <Radar />
       <h2 className="text-[22px] font-bold tracking-tight">{offered ? 'A driver is looking at your request' : 'Finding your driver'}</h2>
-      <p className="mt-1 text-[14px] text-neutral-500">
-        {offered ? 'They have 15 seconds to accept.' : 'Drivers are matched every 30 seconds, fairly to pay per hour.'}
+      <p className="mx-auto mt-1 max-w-[320px] text-[14px] leading-snug text-neutral-500">
+        {offered
+          ? `${Number.isFinite(seconds) ? `They have ${seconds} seconds to accept` : 'They can accept or decline'}; if they do not, ${ruleName(session)} chooses again.`
+          : searchingLine(ride, session)}
       </p>
-      {offering && !offered && (
-        <div className="mx-auto mt-3 flex w-fit max-w-full items-center gap-1.5 rounded-2xl bg-accent-50 px-3 py-1.5 text-left text-[12.5px] font-semibold leading-snug text-emerald-800 ring-1 ring-emerald-100">
-          <Sparkles size={13} className="shrink-0 text-accent-600" />
-          <span>{offering}</span>
-        </div>
-      )}
       <div className="mx-auto mt-4 h-1 w-40 overflow-hidden rounded-full bg-neutral-100">
         <div className="h-full w-1/3 animate-[ff-indeterminate_1.4s_ease-in-out_infinite] rounded-full bg-neutral-950" />
       </div>
@@ -335,7 +366,7 @@ export function DoneSheet({ ride, rating, onRate, onDone, currency }) {
       <div className="mt-5 rounded-2xl bg-neutral-50 px-4 py-4 ring-1 ring-neutral-200/70">
         <div className="mb-2 text-[14px] font-semibold">How was your ride with {firstName(ride.driver?.name)}?</div>
         <Stars value={rating} onChange={onRate} />
-        {rating > 0 && <div className="mt-2 text-[12.5px] text-neutral-500">Thanks for rating!</div>}
+        {rating > 0 && <div className="mt-2 text-[12.5px] text-neutral-500">You rated this ride {rating} {rating === 1 ? 'star' : 'stars'}</div>}
       </div>
       <div className="mt-4"><PrimaryButton onClick={onDone}>Done</PrimaryButton></div>
     </div>
@@ -347,9 +378,9 @@ export function EndedSheet({ ride, onRetry, onHome }) {
   return (
     <div className="animate-fade-in text-center">
       <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-full bg-neutral-100"><X size={26} /></div>
-      <h2 className="text-[22px] font-bold tracking-tight">{expired ? 'No driver was free' : 'Ride cancelled'}</h2>
+      <h2 className="text-[22px] font-bold tracking-tight">{expired ? 'No driver reached you in time' : 'Ride cancelled'}</h2>
       <p className="mt-1 text-[14px] text-neutral-500">
-        {expired ? 'Nobody could take this trip within 15 minutes. Try again in a moment.' : 'You will not be charged.'}
+        {expired ? 'No driver could reach your pickup before the request timed out. Try again in a moment.' : 'You will not be charged.'}
       </p>
       <div className="mt-5 space-y-2">
         <PrimaryButton onClick={onRetry}>Try again <ArrowRight size={18} /></PrimaryButton>

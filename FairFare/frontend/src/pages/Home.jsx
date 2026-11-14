@@ -161,8 +161,8 @@ export default function Home() {
           <Wordmark size="xl" className="max-sm:scale-75 max-sm:origin-left" />
           <h1 className="mt-6 text-[52px] font-extrabold leading-[0.98] tracking-[-0.045em] sm:text-[76px]">Every hour counts</h1>
           <p className="mt-5 max-w-2xl text-[19px] leading-relaxed text-neutral-600">
-            A live ride-hailing city where the dispatcher is fair to <strong className="font-semibold text-neutral-950">pay per hour</strong>, not just weekly totals:
-            request a ride, drive as Ramesh, Suresh or Mohan, and watch every decision and fairness number move.
+            A live ride-hailing city whose dispatcher evens out what drivers make <strong className="font-semibold text-neutral-950">per hour online</strong>, not just their weekly totals.
+            Request a ride, drive as Ramesh, Suresh, Mohan or any other driver, and watch each decision and fairness number update as it happens.
           </p>
         </div>
       </section>
@@ -262,11 +262,16 @@ export default function Home() {
           {ready && (
             <div className={`mt-7 grid gap-4 md:grid-cols-3 ${started ? 'animate-fade-in' : ''}`}>
               <LaunchCard to={href('/rider')} testId="open-rider" icon={Smartphone} title="Rider" text="Request a ride and see why this driver was chosen." accent="#10B981" />
-              <LaunchCard to={href('/driver')} testId="open-driver" icon={CarFront} title="Driver" text="Drive as Ramesh, Suresh or Mohan. Offers wait for you." accent="#3B82F6" />
-              <LaunchCard to={href('/control')} testId="open-control" icon={MonitorPlay} title="Control room" text="Every car, every decision, and the fairness numbers live." accent="#F97316" />
+              <LaunchCard to={href('/driver')} testId="open-driver" icon={CarFront} title="Driver" text="Drive as Ramesh, Suresh, Mohan or any other driver. Offers wait for your Accept." accent="#3B82F6" />
+              <LaunchCard to={href('/control')} testId="open-control" icon={MonitorPlay} title="Control room" text="Every car and every decision, with the per-hour value and pay ratios as they change." accent="#F97316" />
             </div>
           )}
-          {ready && <p className="mt-4 text-[12.5px] text-neutral-500">Tip: put the three tabs side by side. The Driver tab makes its driver wait for your Accept.</p>}
+          {ready && (
+            <p className="mt-4 text-[12.5px] text-neutral-500">
+              Tip: put the three tabs side by side. An offer to a driver open in a Driver tab waits
+              {Number.isFinite(session.offer_timeout_s) ? ` ${session.offer_timeout_s} seconds` : ''} for Accept or Decline.
+            </p>
+          )}
         </Card>
       </section>
 

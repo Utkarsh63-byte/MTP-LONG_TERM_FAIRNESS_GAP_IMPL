@@ -68,7 +68,7 @@ export class MockServer {
   }
 
   _sessionKey(s) {
-    return JSON.stringify([s.city, s.algorithm, s.speed, s.running, s.loading, s.traffic, s.surge, s.spotlight]);
+    return JSON.stringify([s.city, s.algorithm, s.speed, s.running, s.loading, s.traffic, s.surge, s.spotlight, s.guarantee, s.focus_ids]);
   }
 
   _broadcast(type, msg, filter) {
@@ -180,6 +180,14 @@ export class MockServer {
       return reversePayload(lat, lon);
     }
 
+    if (method === 'GET' && a === 'suggestions') {
+      const lat = Number(q.get('lat'));
+      const lon = Number(q.get('lon'));
+      if (!q.get('lat') || !q.get('lon') || !Number.isFinite(lat) || !Number.isFinite(lon)) fail(400, 'lat and lon must be numbers.');
+      const limit = Math.max(1, Math.min(Math.floor(Number(q.get('limit') ?? 4) || 4), 8));
+      return e.suggestions(lat, lon, limit);
+    }
+
     if (a === 'session' && !b) {
       if (method === 'GET') return this.session();
       if (method === 'POST') return this._startSession(body);
@@ -199,6 +207,7 @@ export class MockServer {
       if (b && c === 'cancel' && method === 'POST') return e.cancelRide(Number(b));
     }
     if (a === 'drivers') {
+      if (!b && method === 'GET') return e.driverList();
       if (b === 'personas' && method === 'GET') return e.personas();
       if (b && !c && method === 'GET') return e.persona(Number(b));
       if (b && c === 'online' && method === 'POST') {
@@ -277,6 +286,10 @@ export class MockServer {
     if (action === 'spotlight') {
       if (typeof value !== 'boolean') fail(400, 'Spotlight must be true or false.');
       e.spotlight = value;
+    }
+    if (action === 'guarantee') {
+      if (typeof value !== 'boolean') fail(400, 'The service guarantee must be true or false.');
+      e.guarantee = value;
     }
     this._broadcastSession();
     return this.session();

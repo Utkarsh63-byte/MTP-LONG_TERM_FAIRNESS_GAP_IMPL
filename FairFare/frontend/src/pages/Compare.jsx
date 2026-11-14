@@ -52,21 +52,29 @@ export function scatterAt(frames, h, hours = 168) {
   return A.map(([x, y, g], i) => [x + (B[i][0] - x) * f, y + (B[i][1] - y) * f, g]);
 }
 
+// value = what a trip is worth minus the empty drive (the thesis measure the rules balance);
+// take-home pay = the drivers' share of the fares
 const ROWS = [
   { key: 'total_value', label: 'Total value', fmt: fmtMoneyCompact, better: 'up', rel: true },
-  { key: 'rate_ratio', label: 'PT / FT pay per hour', fmt: fmtRatio, better: 'one' },
-  { key: 'rate_between', label: 'Between-group variance', fmt: fmtSig, better: 'down', rel: true },
-  { key: 'rate_var', label: 'Pay-per-hour variance', fmt: fmtSig, better: 'down', rel: true },
-  { key: 'gini_rate', label: 'Gini of pay per hour', fmt: (x) => (Number.isFinite(x) ? x.toFixed(3) : '–'), better: 'down', rel: true },
+  { key: 'rate_ratio', label: 'Value per hour, PT ÷ FT (thesis measure)', fmt: fmtRatio, better: 'one' },
+  { key: 'pay_ratio', label: 'Take-home pay per hour, PT ÷ FT', fmt: fmtRatio, better: 'one' },
+  { key: 'rate_between', label: 'Between-group variance of value per hour', chip: 'Between-group variance', fmt: fmtSig, better: 'down', rel: true },
+  { key: 'rate_var', label: 'Variance of value per hour', fmt: fmtSig, better: 'down', rel: true },
+  { key: 'gini_rate', label: 'Gini of value per hour', fmt: (x) => (Number.isFinite(x) ? x.toFixed(3) : '–'), better: 'down', rel: true },
   { key: 'util_var', label: 'Busy-share variance', fmt: fmtSig, better: 'down', rel: true },
   { key: 'service_rate', label: 'Service rate', fmt: (x) => fmtPct(x, 1), better: 'up', points: true },
   { key: 'served', label: 'Rides served', fmt: (x) => fmtNumber(x), better: 'up', rel: true },
   { key: 'idle', label: 'Drivers with no trips', fmt: (x) => fmtNumber(x), better: 'down', count: true },
-  { key: 'rate_ft', label: 'Full-time pay per hour', money: true },
-  { key: 'rate_pt', label: 'Part-time pay per hour', money: true },
+  { key: 'rate_ft', label: 'Full-time value per hour', money: true },
+  { key: 'rate_pt', label: 'Part-time value per hour', money: true },
+  { key: 'pay_ft', label: 'Full-time take-home pay per hour', money: true },
+  { key: 'pay_pt', label: 'Part-time take-home pay per hour', money: true },
+  { key: 'pay_total', label: 'Take-home pay, all drivers', fmt: fmtMoneyCompact, rel: true },
 ];
+const row = (key) => ROWS.find((r) => r.key === key);
 
-function change(row, a, b, currency) {
+/** The change from rule A to rule B for a week-totals row: {text, good}. */
+export function change(row, a, b, currency) {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return { text: '–', good: null };
   let good = null;
   if (row.better === 'up') good = b > a;
@@ -87,7 +95,10 @@ function change(row, a, b, currency) {
   }
   if (row.rel && a !== 0) {
     const pct = ((b - a) / Math.abs(a)) * 100;
-    return { text: `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct) < 10 ? Math.abs(pct).toFixed(1) : Math.round(Math.abs(pct))}%`, good: Math.abs(pct) < 0.05 ? null : good };
+    const abs = Math.abs(pct);
+    // whole percents from 10%, but never "100%" for a change that is not 100% (99.7% stays 99.7%)
+    const whole = abs >= 10 && !(Math.round(abs) === 100 && Math.abs(abs - 100) > 1e-9);
+    return { text: `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${whole ? Math.round(abs) : abs.toFixed(1)}%`, good: abs < 0.05 ? null : good };
   }
   const d = b - a;
   return { text: `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d).toFixed(2)}`, good: Math.abs(d) < 1e-9 ? null : good };
@@ -172,6 +183,8 @@ export default function Compare() {
   const head = data?.summary;
   const ra = head?.a?.rate_ratio;
   const rb = head?.b?.rate_ratio;
+  const pa = head?.a?.pay_ratio;
+  const pb = head?.b?.pay_ratio;
 
   return (
     <SiteLayout>
@@ -217,22 +230,30 @@ export default function Compare() {
         <div className="space-y-6">
           <Card className="!p-7">
             <div data-testid="compare-headline" className="text-[15px] font-semibold text-neutral-500">
-              Pay per hour, part-time / full-time:{' '}
+              Value per hour, PT ÷ FT (thesis measure):{' '}
               <span className="whitespace-nowrap text-[40px] font-extrabold tracking-tight tabular sm:text-[52px]">
                 <span style={{ color: TONE_COLOR[ratioTone(ra)] }}>{fmtRatio(ra)}</span>
                 <span className="mx-3 text-neutral-300">→</span>
                 <span style={{ color: TONE_COLOR[ratioTone(rb)] }}>{fmtRatio(rb)}</span>
               </span>
             </div>
-            <p className="mt-1 text-[14px] text-neutral-500">
-              <span className="font-semibold" style={{ color: A_COLOR }}>{data.a_name}</span> → <span className="font-semibold" style={{ color: B_COLOR }}>{data.b_name}</span>. 1.00 means part-timers and full-timers earn the same per hour.
+            <div data-testid="compare-pay" className="mt-1 text-[17px] font-semibold text-neutral-700 tabular">
+              Take-home pay: {fmtRatio(pa)} → {fmtRatio(pb)}
+            </div>
+            <p className="mt-2 text-[14px] text-neutral-500">
+              <span className="font-semibold" style={{ color: A_COLOR }}>{data.a_name}</span> → <span className="font-semibold" style={{ color: B_COLOR }}>{data.b_name}</span>
+            </p>
+            <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-neutral-500">
+              Each number is the part-time drivers' average per hour divided by the full-time drivers' (1.00 = equal).
+              Value: what a trip is worth minus the empty drive to the pickup, the measure the rules balance.
+              Take-home pay: the drivers' share of the fares.
             </p>
             <div className="mt-5 flex flex-wrap gap-2">
-              {[ROWS[0], ROWS[2], ROWS[6]].map((r) => {
+              {['total_value', 'rate_between', 'service_rate'].map(row).map((r) => {
                 const c = change(r, head.a[r.key], head.b[r.key], currency);
                 return (
                   <span key={r.key} className="inline-flex items-center gap-2 rounded-full bg-neutral-100 px-3.5 py-1.5 text-[13px]">
-                    <span className="text-neutral-500">{r.label}</span>
+                    <span className="text-neutral-500">{r.chip ?? r.label}</span>
                     <span className="font-semibold tabular">{(r.fmt ? r.fmt(head.a[r.key], currency) : '')} → {(r.fmt ? r.fmt(head.b[r.key], currency) : '')}</span>
                     <span className={`font-bold tabular ${c.good == null ? 'text-neutral-500' : c.good ? 'text-accent-600' : 'text-rose-600'}`}>{c.text}</span>
                   </span>
@@ -277,15 +298,16 @@ export default function Compare() {
                     </div>
                     <div className="text-right">
                       <div data-testid={`now-${side}`} className="text-[24px] font-extrabold leading-none tabular" style={{ color: TONE_COLOR[ratioTone(f?.rate_ratio)] }}>{fmtRatio(f?.rate_ratio)}</div>
-                      <div className="text-[11px] text-neutral-500">PT / FT now</div>
+                      <div className="text-[11px] text-neutral-500">value PT ÷ FT, this hour</div>
+                      <div data-testid={`now-pay-${side}`} className="mt-0.5 text-[11.5px] font-semibold text-neutral-700 tabular">take-home pay {fmtRatio(f?.pay_ratio)}</div>
                     </div>
                   </div>
                   <ScatterPlot
                     points={pts.map(([x, y, g], i) => ({ id: i, x, y, color: groupColor(g) }))}
                     xDomain={domains.x} yDomain={domains.y} height={260}
-                    xLabel="Hours online" yLabel={`Earnings (${currency})`}
+                    xLabel="Hours online" yLabel={`Value so far (${currency})`}
                     yFormat={(v) => fmtMoneyCompact(v, currency).replace(currency, '')}
-                    title={`${name}: hours against earnings`}
+                    title={`${name}: hours online against value so far, one dot per driver`}
                   />
                 </Card>
               );
@@ -297,12 +319,12 @@ export default function Compare() {
 
           <div className="grid gap-4 md:grid-cols-2">
             <Card className="!p-5">
-              <h3 className="mb-3 text-[14px] font-bold">PT / FT pay per hour over the week</h3>
-              <LineChart series={ratioSeries} height={190} xDomain={[0, hours]} xTicks={dayTicks} xFormat={(v) => (v === 168 ? '' : `D${v / 24 + 1}`)} yFormat={(v) => v.toFixed(2)} refY={1} refLabel="1.00 fair" cursorX={h} title="Ratio over the week" />
+              <h3 className="mb-3 text-[14px] font-bold">Value per hour, PT ÷ FT, over the week</h3>
+              <LineChart series={ratioSeries} height={190} xDomain={[0, hours]} xTicks={dayTicks} xFormat={(v) => (v === 168 ? '' : `D${v / 24 + 1}`)} yFormat={(v) => v.toFixed(2)} refY={1} refLabel="1.00 = equal" cursorX={h} title="Value per hour, part-time ÷ full-time, over the week" />
             </Card>
             <Card className="!p-5">
-              <h3 className="mb-3 text-[14px] font-bold">Between-group variance over the week</h3>
-              <LineChart series={betweenSeries} height={190} xDomain={[0, hours]} xTicks={dayTicks} xFormat={(v) => (v === 168 ? '' : `D${v / 24 + 1}`)} yFormat={fmtSig} cursorX={h} title="Between-group variance over the week" />
+              <h3 className="mb-3 text-[14px] font-bold">Between-group variance of value per hour, over the week</h3>
+              <LineChart series={betweenSeries} height={190} xDomain={[0, hours]} xTicks={dayTicks} xFormat={(v) => (v === 168 ? '' : `D${v / 24 + 1}`)} yFormat={fmtSig} cursorX={h} title="Between-group variance of value per hour over the week" />
             </Card>
           </div>
 

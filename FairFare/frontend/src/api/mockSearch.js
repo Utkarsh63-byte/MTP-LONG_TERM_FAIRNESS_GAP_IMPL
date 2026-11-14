@@ -3,8 +3,8 @@
 // then a few fake OpenStreetMap hits. Places outside the demo city come back
 // with in_area false, as the real search does.
 
-import { haversineKm, pointInRing } from './geo';
-import { MOCK_CITY_META, PLACE_LIST, PROJ, ZONE_LIST } from './mockCity';
+import { haversineKm } from './geo';
+import { MAX_DROPOFF_OUT_KM, MOCK_CITY_META, PLACE_LIST, ZONE_LIST, serviceArea } from './mockCity';
 
 const MIN_QUERY = 2; // shorter queries are answered from local places only
 const DUP_KM = 0.15;
@@ -29,11 +29,17 @@ const OSM = [
 
 const round6 = (x) => Math.round(x * 1e6) / 1e6;
 
-/** {node_id, zone, in_area} for a point: served only inside a zone of the demo city. */
+/**
+ * Where a point is in the service area: {node_id, zone, in_area, outside_km,
+ * can_pickup, can_dropoff}. Pickups only inside, drop-offs up to 30 km outside.
+ */
 export function locate(lat, lon) {
-  const [x, y] = PROJ.toXY(lat, lon);
-  const z = ZONE_LIST.find((zz) => pointInRing(x, y, zz.ringXY));
-  return z ? { node_id: z.node_id, zone: z.name, in_area: true } : { node_id: null, zone: null, in_area: false };
+  const { zone, outside_km: out } = serviceArea(lat, lon);
+  const inside = out === 0;
+  return {
+    node_id: inside ? zone : null, zone: inside ? ZONE_LIST[zone].name : null, in_area: inside,
+    outside_km: Math.round(out * 10) / 10, can_pickup: inside, can_dropoff: out <= MAX_DROPOFF_OUT_KM,
+  };
 }
 
 function nearestZone(lat, lon) {
@@ -45,6 +51,7 @@ function result(name, lat, lon, kind, source, label = '') {
   return {
     name, label: label || where.zone || '', lat: round6(lat), lon: round6(lon), kind, source,
     node_id: where.node_id, zone: where.zone, in_area: where.in_area,
+    outside_km: where.outside_km, can_pickup: where.can_pickup, can_dropoff: where.can_dropoff,
   };
 }
 
@@ -99,7 +106,16 @@ export function searchPayload(query, limit = 8, { online = true } = {}) {
       if (!dup && !sameLocal) results.push(r);
     }
   }
-  return { query: raw, city: MOCK_CITY_META.id, results: results.slice(0, lim + near.length), online };
+  // like the server: exact names first, then names that start with the query; inside the area,
+  // then possible drop-offs, then places too far away; otherwise in the order found
+  const rank = (r) => {
+    const n = r.name.toLowerCase();
+    return [n === q ? 0 : n.startsWith(q) ? 1 : 2, r.in_area ? 0 : r.can_dropoff ? 1 : 2];
+  };
+  const ranked = results.map((r, k) => [rank(r), k, r])
+    .sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1] || a[1] - b[1])
+    .map((t) => t[2]);
+  return { query: raw, city: MOCK_CITY_META.id, results: ranked.slice(0, lim + near.length), online };
 }
 
 /** Name a tapped point: a fake OSM feature or a city place close by, else "Near <zone>". */

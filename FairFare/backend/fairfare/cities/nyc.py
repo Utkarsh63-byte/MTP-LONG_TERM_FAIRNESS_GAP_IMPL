@@ -170,7 +170,9 @@ def build_nyc_bundle(out_dir=None, research_root=None) -> Path:
         "bbox": [d.lon_min, d.lat_min, d.lon_max, d.lat_max],
         "grid_rotation_deg": d.manhattan_rotation_deg,
         "fare_per_km": float(fpk),
-        "tariff": {"base": 2.5, "per_km": 1.55, "per_min": 0.3, "min_fare": 3.0},
+        # app tariff; drivers keep 75% of the fare (a typical ride-app commission of 25%)
+        "tariff": {"base": 2.5, "per_km": 1.55, "per_min": 0.3, "min_fare": 3.0,
+                   "driver_share": 0.75},
         "config_overrides": {},
         "fleet": {"n_drivers": cfg.driver.n_drivers,
                   "source": "simulated by the research driver model (the taxi data has no driver id)"},

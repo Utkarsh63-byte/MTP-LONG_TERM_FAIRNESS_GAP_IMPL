@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { Car, Clock3, MapPin, Navigation, Power, TrafficCone, Wallet } from 'lucide-react';
 import { CountdownRing } from '../../components/CountdownRing';
 import { BarChart } from '../../charts/BarChart';
-import { fmtHours, fmtKm, fmtMin, fmtMoney, fmtPct, fmtRate, groupColor, groupName, firstName } from '../../lib/format';
+import { fmtHours, fmtKm, fmtMin, fmtMoney, fmtPct, fmtRate, groupColor, groupName, firstName, plural } from '../../lib/format';
 
 export function RateCompare({ me, currency }) {
   const rows = [
@@ -33,9 +33,9 @@ export function OfflineSheet({ me, currency }) {
       </div>
       <p className="mt-1 text-[14px] leading-snug text-neutral-500">{me.persona}</p>
       <div className="mt-4 grid grid-cols-3 gap-2">
-        <Stat label="Week" value={fmtHours(me.week.hours)} sub={`of ${fmtHours(me.week.scheduled_hours)}`} />
-        <Stat label="Earned" value={fmtMoney(me.week.earnings, currency, { decimals: 0 })} sub={`${me.week.trips} trips`} />
-        <Stat label="Per hour" value={fmtRate(me.week.rate, currency)} />
+        <Stat label="Online this week" value={fmtHours(me.week.hours)} sub={`of ${fmtHours(me.week.scheduled_hours)} planned`} />
+        <Stat label="Pay this week" value={fmtMoney(me.week.earnings, currency)} sub={plural(me.week.trips, 'trip')} />
+        <Stat label="Pay per hour" value={fmtRate(me.week.rate, currency)} />
       </div>
     </div>
   );
@@ -49,19 +49,19 @@ export function IdleSheet({ me, currency }) {
           <span className="relative flex h-2.5 w-2.5"><span className="absolute inset-0 animate-ping rounded-full bg-accent/60" /><span className="relative h-2.5 w-2.5 rounded-full bg-accent" /></span>
           <h2 className="text-[22px] font-bold tracking-tight">You are online</h2>
         </div>
-        <span className="text-[12.5px] font-medium text-neutral-500">Finding trips</span>
+        <span className="text-[12.5px] font-medium text-neutral-500">Waiting for a trip offer</span>
       </div>
       <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-neutral-100">
         <div className="h-full w-1/4 animate-[ff-indeterminate_1.6s_ease-in-out_infinite] rounded-full bg-accent" />
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <Stat label="Today" value={fmtMoney(me.today.earnings, currency, { decimals: 0 })} sub={`${me.today.trips} trips · ${fmtHours(me.today.hours)}`} />
-        <Stat label="This week" value={fmtMoney(me.week.earnings, currency, { decimals: 0 })} sub={`${fmtHours(me.week.hours)} online`} />
+        <Stat label="Pay today" value={fmtMoney(me.today.earnings, currency)} sub={`${plural(me.today.trips, 'trip')} · ${fmtHours(me.today.hours)} online`} />
+        <Stat label="Pay this week" value={fmtMoney(me.week.earnings, currency)} sub={`${fmtHours(me.week.hours)} online`} />
       </div>
       <div className="mt-4">
         <div className="mb-2 flex items-baseline justify-between">
           <span className="text-[13px] font-semibold">Pay per hour this week</span>
-          <span className="text-[11.5px] text-neutral-400">fleet averages</span>
+          <span className="text-[11.5px] text-neutral-400">you and the fleet averages</span>
         </div>
         <RateCompare me={me} currency={currency} />
       </div>
@@ -81,8 +81,18 @@ function Place({ kind, name, detail }) {
   );
 }
 
+/**
+ * "75% of the $7.02 fare": how the pay on the offer card comes from the rider's fare.
+ * Null when the server does not say the share.
+ */
+export function payShareLine(offer, currency) {
+  if (!Number.isFinite(offer?.driver_share) || !Number.isFinite(offer?.fare)) return null;
+  return `${fmtPct(offer.driver_share)} of the ${fmtMoney(offer.fare, currency)} fare`;
+}
+
 export function OfferCard({ offer, secondsLeft, total, currency, onAccept, onDecline, busy }) {
   const traffic = offer.traffic_factor > 1.15;
+  const share = payShareLine(offer, currency);
   return (
     <div className="animate-slide-up">
       {/* slides up, then a short shake so the offer is not missed; the green ring keeps pulsing */}
@@ -93,20 +103,13 @@ export function OfferCard({ offer, secondsLeft, total, currency, onAccept, onDec
           <div className="min-w-0 flex-1">
             <div className="text-[12.5px] font-semibold uppercase tracking-wider text-accent-600">New trip request</div>
             <div className="text-[13px] text-neutral-500">You earn</div>
-            <div className={`text-[32px] font-extrabold leading-none tracking-tight tabular ${offer.earn < 0 ? 'text-rose-600' : ''}`}>{fmtMoney(offer.earn, currency)}</div>
-            {Number.isFinite(offer.trip_value) && Number.isFinite(offer.deadhead_cost) && (
-              <div data-testid="earn-split" className="mt-1 text-[11.5px] leading-snug text-neutral-500 tabular">
-                trip {fmtMoney(offer.trip_value, currency)} − empty drive {fmtMoney(offer.deadhead_cost, currency)}
-              </div>
-            )}
-          </div>
-          <div className="text-right text-[12px] text-neutral-500">
-            <div className="font-semibold text-neutral-900 tabular">{fmtMoney(offer.fare, currency)}</div>
-            fare
+            {/* the driver's pay (share of the fare); the rule's score is in "Why this driver?" */}
+            <div data-testid="offer-pay" className="text-[32px] font-extrabold leading-none tracking-tight tabular">{fmtMoney(offer.earn, currency)}</div>
+            {share && <div className="mt-1 text-[12px] leading-snug text-neutral-500 tabular">{share}</div>}
           </div>
         </div>
         <div className="mt-4 space-y-3 rounded-2xl bg-neutral-50 p-3.5 ring-1 ring-neutral-200/60">
-          <Place kind="pickup" name={offer.pickup?.name ?? 'Pickup'} detail={`${fmtKm(offer.pickup_km)} · ${fmtMin(offer.pickup_min)} away`} />
+          <Place kind="pickup" name={offer.pickup?.name ?? 'Pickup'} detail={`${fmtKm(offer.pickup_km)} · ${fmtMin(offer.pickup_min)} away · unpaid`} />
           <Place kind="dropoff" name={offer.dropoff?.name ?? 'Drop-off'} detail={`${fmtKm(offer.trip_km)} · ${fmtMin(offer.trip_min)} trip`} />
         </div>
         {traffic && (
@@ -182,19 +185,22 @@ export function WeekSheet({ me, currency }) {
       </div>
       <p className="mt-0.5 text-[13.5px] leading-snug text-neutral-500">{me.persona}</p>
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <Stat label="Hours online" value={fmtHours(me.week.hours)} sub={`scheduled ${fmtHours(me.week.scheduled_hours)}`} />
-        <Stat label="Earnings" value={fmtMoney(me.week.earnings, currency, { decimals: 0 })} sub={`${me.week.trips} trips`} />
+        <Stat label="Hours online" value={fmtHours(me.week.hours)} sub={`planned ${fmtHours(me.week.scheduled_hours)}`} />
+        <Stat label="Pay this week" value={fmtMoney(me.week.earnings, currency)} sub={plural(me.week.trips, 'trip')} />
         <Stat label="Pay per hour" value={fmtRate(me.week.rate, currency)} />
         <Stat label="Busy share" value={fmtPct(me.week.busy_share)} sub="of online time on trips" />
       </div>
       <div className="mt-5">
-        <div className="mb-2 text-[13px] font-semibold">Your rate against the fleet</div>
+        <div className="mb-2 text-[13px] font-semibold">Your pay per hour against the fleet</div>
         <RateCompare me={me} currency={currency} />
       </div>
-      <div className="mt-6">
-        <div className="mb-1 text-[13px] font-semibold">Recent trips</div>
+      <section aria-label="Recent trips" className="mt-6">
+        <div className="mb-1 flex items-baseline justify-between">
+          <span className="text-[13px] font-semibold">Recent trips</span>
+          {me.recent.length > 0 && <span className="text-[11.5px] text-neutral-400">pay</span>}
+        </div>
         {me.recent.length === 0 ? (
-          <p className="py-4 text-[13px] text-neutral-500">No trips yet in this session.</p>
+          <p className="py-4 text-[13px] text-neutral-500">No finished trips to list yet.</p>
         ) : (
           <ul className="divide-y divide-neutral-100">
             {me.recent.map((r) => (
@@ -204,12 +210,12 @@ export function WeekSheet({ me, currency }) {
                   <div className="truncate text-[14px] font-medium">{r.from} → {r.to}</div>
                   <div className="text-[12px] text-neutral-500 tabular">{r.clock} · ride #{r.ride_id}</div>
                 </div>
-                <span className={`text-[14px] font-semibold tabular ${r.earn < 0 ? 'text-rose-600' : ''}`}>{fmtMoney(r.earn, currency)}</span>
+                <span className="text-[14px] font-semibold tabular">{fmtMoney(r.earn, currency)}</span>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </section>
     </div>
   );
 }
@@ -227,7 +233,7 @@ export function GoButton({ online, onClick, busy }) {
     <button type="button" onClick={onClick} disabled={busy} aria-label="Go offline"
       className="inline-flex h-12 items-center gap-2 rounded-full bg-white px-4 text-[14px] font-semibold text-neutral-900 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.45)] ring-1 ring-black/5 transition hover:bg-neutral-50 active:scale-95 disabled:opacity-70">
       <Power size={17} className="text-rose-600" />
-      Offline
+      Go offline
     </button>
   );
 }

@@ -2,7 +2,11 @@
 // neighbourhood zones (Voronoi cells around real neighbourhood centres) and
 // 15 well-known places. Everything else in mock mode is generated from it.
 
-import { makeProjection, voronoiCells, ringCentroid, pointInRing, round5 } from './geo';
+import { haversineKm, makeProjection, voronoiCells, ringCentroid, pointInRing, round5 } from './geo';
+
+// Service area, as the server's geometry.ZoneIndex.locate (CONTRACTS 6.2 rule 14)
+export const SNAP_KM = 1.5; // this close to a zone centre counts as inside the area
+export const MAX_DROPOFF_OUT_KM = 30; // drop-offs may lie up to this far beyond the area
 
 // name, lat, lon, demand weight (busier = higher), kind
 const ZONES = [
@@ -71,7 +75,8 @@ export const MOCK_CITY_META = {
   zoom: 11.9,
   grid_rotation_deg: 0,
   fare_per_km: 20,
-  tariff: { base: 50, per_km: 15, per_min: 1, min_fare: 100 },
+  // drivers keep 80% of the fare, as in the server's Bengaluru tariff (CONTRACTS 6.2 rule 11)
+  tariff: { base: 50, per_km: 15, per_min: 1, min_fare: 100, driver_share: 0.8 },
   limitations: [
     'Demo mode: the FairFare server is not running, so this city, its drivers and every number are simulated in your browser.',
     'Zones are Voronoi cells around 30 neighbourhood centres, not ward boundaries.',
@@ -120,6 +125,23 @@ export function zoneOf(lat, lon) {
     if (d < bd) { bd = d; best = z.node_id; }
   }
   return best;
+}
+
+/**
+ * {zone, outside_km} for a point: 0 km inside a zone polygon or within SNAP_KM of
+ * a zone centre, else the straight line to the nearest zone centre (as the server).
+ */
+export function serviceArea(lat, lon) {
+  const [x, y] = PROJ.toXY(lat, lon);
+  const inside = ZONE_LIST.find((z) => pointInRing(x, y, z.ringXY));
+  if (inside) return { zone: inside.node_id, outside_km: 0 };
+  let best = ZONE_LIST[0];
+  let bd = Infinity;
+  for (const z of ZONE_LIST) {
+    const d = haversineKm({ lat, lon }, z.centroid);
+    if (d < bd) { bd = d; best = z; }
+  }
+  return { zone: best.node_id, outside_km: bd <= SNAP_KM ? 0 : bd };
 }
 
 /** A deterministic random point inside zone `i` (rejection sampling near its centre). */

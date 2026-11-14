@@ -4,7 +4,6 @@ import {
 } from 'lucide-react';
 import { LineChart } from '../../charts/LineChart';
 import { ScatterPlot } from '../../charts/ScatterPlot';
-import { Sparkline } from '../../charts/Sparkline';
 import {
   GROUPS, TONE_COLOR, fmtHours, fmtMin, fmtMoneyCompact, fmtNumber, fmtPct, fmtRate, fmtRatio, fmtSig,
   firstName, groupColor, ratioTone, splitClock,
@@ -25,15 +24,35 @@ export function Panel({ title, right, children, className = '' }) {
   );
 }
 
-function Tile({ label, value, sub, tone, children, className = '' }) {
+/**
+ * A KPI: label (uppercase), an optional plain-case qualifier, then the number and a
+ * sub line pinned to the bottom, so the numbers of two tiles in a row line up.
+ */
+function Tile({ label, note, value, sub, tone, children, className = '', testId }) {
   return (
-    <div className={`rounded-2xl bg-ink-2 px-4 py-3.5 ring-1 ring-white/[0.06] ${className}`}>
-      <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/45">{label}</div>
-      <div className="mt-1 flex items-end justify-between gap-3">
-        <div className="text-[26px] font-bold leading-none tracking-tight tabular" style={tone ? { color: tone } : undefined}>{value}</div>
-        {children}
+    <div data-testid={testId} className={`flex flex-col rounded-2xl bg-ink-2 px-4 py-3.5 ring-1 ring-white/[0.06] ${className}`}>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/45">
+        {label}
+        {note && <>{' '}<span className="block pt-0.5 text-[11.5px] font-medium normal-case leading-snug tracking-normal text-white/40">{note}</span></>}
       </div>
-      {sub && <div className="mt-1.5 text-[12px] text-white/50 tabular">{sub}</div>}
+      <div data-testid="kpi-figure" className="mt-auto pt-2">
+        <div className="flex items-end justify-between gap-3">
+          <div className="text-[26px] font-bold leading-none tracking-tight tabular" style={tone ? { color: tone } : undefined}>{value}</div>
+          {children}
+        </div>
+        {sub && <div className="mt-1.5 text-[12px] text-white/50 tabular">{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** One of the two per-hour ratios: its name, the ratio and the two group averages it divides. */
+function RatioHalf({ testId, name, title, ratio, ft, pt, tone, currency }) {
+  return (
+    <div data-testid={testId} title={title} className="min-w-0">
+      <div className="text-[12px] font-semibold text-white/75">{name}</div>
+      <div className="mt-1 text-[28px] font-bold leading-none tracking-tight tabular" style={tone ? { color: tone } : undefined}>{fmtRatio(ratio)}</div>
+      <div className="mt-1.5 truncate text-[11.5px] text-white/50 tabular">FT {fmtRate(ft, currency)} · PT {fmtRate(pt, currency)}</div>
     </div>
   );
 }
@@ -42,36 +61,31 @@ export function KpiGrid({ metrics, currency }) {
   if (!metrics) {
     return (
       <div className="grid grid-cols-2 gap-2.5">
-        <Skeleton dark className="col-span-2 h-[104px]" rounded="rounded-2xl" />
-        {[0, 1, 2, 3].map((i) => <Skeleton key={i} dark className="h-[92px]" rounded="rounded-2xl" />)}
+        <Skeleton dark className="col-span-2 h-[132px]" rounded="rounded-2xl" />
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} dark className="h-[104px]" rounded="rounded-2xl" />)}
         <Skeleton dark className="col-span-2 h-[76px]" rounded="rounded-2xl" />
       </div>
     );
   }
   const m = metrics;
-  const tone = ratioTone(m.rate_ratio);
-  const ratios = (m.history || []).slice(-72).map((h) => h[1]);
+  const tone = TONE_COLOR[ratioTone(m.rate_ratio)];
   const busyShare = m.online ? m.busy / m.online : 0;
   return (
     <div className="grid grid-cols-2 gap-2.5">
-      <Tile
-        className="col-span-2"
-        label="Pay per hour · PT / FT"
-        value={fmtRatio(m.rate_ratio)}
-        tone={TONE_COLOR[tone]}
-        sub={`1.00 = fair · full-time ${fmtRate(m.rate_ft, currency)} · part-time ${fmtRate(m.rate_pt, currency)}`}
-      >
-        <span className="mb-0.5 flex items-center gap-2 text-white/40">
-          <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide" style={{ background: `${TONE_COLOR[tone]}22`, color: TONE_COLOR[tone] }}>
-            {tone === 'good' ? 'fair' : tone === 'warn' ? 'uneven' : tone === 'bad' ? 'unfair' : '–'}
-          </span>
-          <Sparkline values={ratios} width={96} height={30} color={TONE_COLOR[tone]} refY={1} />
-        </span>
-      </Tile>
-      <Tile label="Between-group variance" value={fmtSig(m.rate_between)} sub={`within groups ${fmtSig(m.rate_within)}`} />
-      <Tile label="Service rate" value={fmtPct(m.service_rate)} sub={`${fmtNumber(m.served)} served · ${fmtNumber(m.expired)} expired`} />
-      <Tile label="Average wait" value={fmtMin(m.avg_wait_min)} sub={`${fmtNumber(m.waiting)} waiting now`} />
-      <Tile label="Total value" value={fmtMoneyCompact(m.total_value, currency)} sub="earned by drivers this week" />
+      <div data-testid="kpi-ratio" className="col-span-2 rounded-2xl bg-ink-2 px-4 py-3.5 ring-1 ring-white/[0.06]">
+        <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/45">Per hour, part-time ÷ full-time</div>
+        <div className="mt-2.5 grid grid-cols-2 gap-4">
+          <RatioHalf testId="kpi-value" name="Value" tone={tone} ratio={m.rate_ratio} ft={m.rate_ft} pt={m.rate_pt} currency={currency}
+            title="Value: what each trip is worth minus the empty drive to the pickup. The thesis measure the rule balances." />
+          <RatioHalf testId="kpi-pay" name="Take-home pay" ratio={m.pay_ratio} ft={m.pay_ft} pt={m.pay_pt} currency={currency}
+            title="Take-home pay: the drivers' share of the fares." />
+        </div>
+        <div className="mt-2 text-[12px] text-white/50">1.00 = equal</div>
+      </div>
+      <Tile testId="kpi-between" label="Between-group variance" note="of value per hour (thesis measure)" value={fmtSig(m.rate_between)} sub={`within groups ${fmtSig(m.rate_within)}`} />
+      <Tile label="Service rate" note="served ÷ (served + expired)" value={fmtPct(m.service_rate)} sub={`${fmtNumber(m.served)} served · ${fmtNumber(m.expired)} expired`} />
+      <Tile label="Average wait" note="request to pickup, last hour" value={fmtMin(m.avg_wait_min)} sub={`${fmtNumber(m.waiting)} waiting now`} />
+      <Tile testId="kpi-total" label="Total value" note="trip worth minus empty drives" value={fmtMoneyCompact(m.total_value, currency)} sub="all trips so far this week" />
       <div className="col-span-2 rounded-2xl bg-ink-2 px-4 py-3.5 ring-1 ring-white/[0.06]">
         <div className="flex items-baseline justify-between">
           <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-white/45">Online</div>
@@ -107,7 +121,7 @@ export function RatioChart({ metrics, session }) {
   for (let d = 0; d * 24 <= xMax; d += 1) ticks.push(d * 24);
   const last = hist.length ? hist[hist.length - 1][1] : null;
   return (
-    <Panel title="PT / FT pay per hour over the week" right={<span className="text-[12px] font-semibold tabular" style={{ color: TONE_COLOR[ratioTone(last)] }}>{fmtRatio(last)}</span>}>
+    <Panel title="Value per hour, PT ÷ FT, over the week" right={<span className="text-[12px] font-semibold tabular" style={{ color: TONE_COLOR[ratioTone(last)] }}>{fmtRatio(last)}</span>}>
       <LineChart
         theme="dark"
         series={series}
@@ -117,9 +131,9 @@ export function RatioChart({ metrics, session }) {
         xFormat={(h) => label(Math.round(h / 24))}
         yFormat={(v) => v.toFixed(2)}
         refY={1}
-        refLabel="1.00 fair"
+        refLabel="1.00 = equal"
         area
-        title="PT / FT pay per hour over time"
+        title="Value per hour, part-time ÷ full-time, over the week"
         empty="Waiting for the first metrics"
       />
     </Panel>
@@ -137,7 +151,7 @@ export function EarningsScatter({ metrics, session, labels, currency }) {
   }));
   return (
     <Panel
-      title="Hours online vs earnings"
+      title="Hours online vs value"
       right={(
         <span className="flex items-center gap-2.5 text-[11px] text-white/55">
           {GROUPS.map((g) => <span key={g.id} className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full" style={{ background: g.color }} />{g.short}</span>)}
@@ -150,13 +164,15 @@ export function EarningsScatter({ metrics, session, labels, currency }) {
         height={210}
         smooth
         xLabel="Hours online this week"
-        yLabel={`Earnings (${currency})`}
+        yLabel={`Value so far (${currency})`}
         xFormat={(v) => `${v}`}
         yFormat={(v) => fmtMoneyCompact(v, currency).replace(currency, '')}
         refLine={H > 0 ? { slope: E / H, color: '#9CA3AF' } : null}
-        title="Hours online against earnings per driver"
+        title="Hours online against value so far, one dot per driver"
       />
-      <p className="mt-1 text-[11px] leading-snug text-white/40">Dashed line: the fleet's average pay per hour ({fmtRate(H > 0 ? E / H : null, currency)}). Above it earns more per hour.</p>
+      <p className="mt-1 text-[11px] leading-snug text-white/40">
+        One dot per driver: value = trip worth minus empty drives. Dashed line: the fleet's average value per hour ({fmtRate(H > 0 ? E / H : null, currency)}); dots above it have more value per hour.
+      </p>
     </Panel>
   );
 }
@@ -238,7 +254,7 @@ export function StoryDriversTable({ drivers, currency }) {
         <div key={d.id} className="flex items-center gap-2 rounded-xl bg-white/[0.05] px-2.5 py-1.5 text-[12px] ring-1 ring-white/[0.06]">
           <span className="h-2 w-2 rounded-full" style={{ background: groupColor(d.group) }} />
           <span className="font-semibold">{firstName(d.name)}</span>
-          <span className="text-white/55 tabular">{fmtHours(d.hours)} · {fmtRate(d.rate, currency)}</span>
+          <span className="text-white/55 tabular">{fmtHours(d.hours)} · value {fmtRate(d.rate, currency)}</span>
         </div>
       ))}
     </div>

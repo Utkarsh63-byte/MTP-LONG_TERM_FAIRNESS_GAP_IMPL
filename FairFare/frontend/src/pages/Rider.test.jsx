@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { makeMock, renderApp } from '../test/render';
+import { fmtKmLong } from '../lib/format';
 import Rider from './Rider';
 
 async function riderMap() {
@@ -47,22 +48,73 @@ describe('Rider: spotlight defaults', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /change/i })).toHaveTextContent(`Pickup at ${suggested.name}`));
   });
 
-  test('the home sheet lists the demo drivers nearby', async () => {
+  test('the home sheet lists the demo drivers and their distance from the pickup', async () => {
     const { backend } = renderApp(<Rider />, { route: '/rider' });
     await screen.findByRole('button', { name: /where to\?/i });
     pump(backend);
-    expect(await screen.findByText(/^Demo drivers nearby: Ramesh \d+\.\d km · Suresh \d+\.\d km · Mohan \d+\.\d km$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Demo drivers from your pickup \(straight line\): Ramesh \d+\.\d km · Suresh \d+\.\d km · Mohan \d+\.\d km$/)).toBeInTheDocument();
   });
 
-  test('while searching it says who gets the ride first', async () => {
-    const { backend } = renderApp(<Rider />, { route: '/rider' });
+  async function requestToForum(backend) {
+    renderApp(<Rider />, { route: '/rider', backend });
     fireEvent.click(await screen.findByRole('button', { name: /where to\?/i }));
     fireEvent.change(await screen.findByPlaceholderText(/where to\?/i), { target: { value: 'forum' } });
     fireEvent.click(await screen.findByRole('button', { name: /forum mall/i }));
     fireEvent.click(await screen.findByRole('button', { name: /request fairfare/i }));
-    expect(await screen.findByText(/finding your driver/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Finding your driver' })).toBeInTheDocument();
     pump(backend);
-    expect(await screen.findByText('Offering your ride to Ramesh, Suresh and Mohan')).toBeInTheDocument();
+  }
+
+  test('while searching it names the demo-focus drivers the server says can reach the pickup', async () => {
+    const backend = makeMock();
+    await requestToForum(backend);
+    expect(await screen.findByText('FairFare is choosing between Ramesh K., Suresh G. and Mohan R. (demo focus: the drivers you can watch)'))
+      .toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/every \d+ seconds|fairly|spotlight/i);
+  });
+
+  test('with demo focus off, every driver nearby competes', async () => {
+    const backend = makeMock();
+    await backend.control('spotlight', false);
+    await requestToForum(backend);
+    expect(await screen.findByText('FairFare is choosing the driver nearby who keeps pay per hour fair')).toBeInTheDocument();
+  });
+
+  test('another rule is named in the searching line', async () => {
+    const backend = makeMock();
+    await backend.control('algorithm', 'kang');
+    await backend.control('spotlight', false);
+    await requestToForum(backend);
+    expect(await screen.findByText('Old rule: Kang et al. 2024 (equal weekly totals) is choosing a driver nearby')).toBeInTheDocument();
+  });
+
+  test('the quote says which rule chooses the driver, with a link to how it works', async () => {
+    const backend = makeMock();
+    renderApp(<Rider />, { route: '/rider', backend });
+    fireEvent.click(await screen.findByRole('button', { name: /where to\?/i }));
+    fireEvent.change(await screen.findByPlaceholderText(/where to\?/i), { target: { value: 'forum' } });
+    fireEvent.click(await screen.findByRole('button', { name: /forum mall/i }));
+    await screen.findByRole('button', { name: /request fairfare/i });
+    expect(screen.getByText('Your driver is chosen by FairFare (hours-aware fairness)')).toBeInTheDocument();
+    const info = screen.getByRole('link', { name: /how fairfare \(hours-aware fairness\) chooses/i });
+    expect(info).toHaveAttribute('href', '/learn#algo-ours');
+    expect(info).toHaveAttribute('target', '_blank');
+    expect(screen.queryByText(/no car nearby/i)).not.toBeInTheDocument();
+  });
+
+  test('an offer on a Driver tab: the rider sees how long the driver has to answer', async () => {
+    const backend = makeMock({ backgroundDrivers: 0, backgroundDemand: false });
+    const s = await backend.session();
+    const [ramesh, suresh, mohan] = s.persona_ids;
+    await backend.setOnline(suresh, false);
+    await backend.setOnline(mohan, false);
+    const tab = backend.connect('driver', ramesh);
+    await requestToForum(backend);
+    act(() => { backend.server.engine.step(31); });
+    pump(backend);
+    expect(await screen.findByRole('heading', { name: 'A driver is looking at your request' })).toBeInTheDocument();
+    expect(screen.getByText(`They have ${s.offer_timeout_s} seconds to accept; if they do not, FairFare chooses again.`)).toBeInTheDocument();
+    tab.close();
   });
 
   test('with the spotlight off neither line shows', async () => {
@@ -73,6 +125,59 @@ describe('Rider: spotlight defaults', () => {
     pump(backend, 2);
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(screen.queryByText(/demo drivers nearby/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('Rider: popular destinations from the pickup (GET /api/suggestions)', () => {
+  const fake = [
+    { name: 'Forum Mall', lat: 12.9346, lon: 77.6113, kind: 'shopping', zone: 'Koramangala', rides_per_hour: 23.4 },
+    { name: 'Lalbagh', lat: 12.9507, lon: 77.5848, kind: 'park', zone: 'Basavanagudi', rides_per_hour: 0.4 },
+  ];
+
+  test('the home sheet lists them with their rides an hour, for the current pickup', async () => {
+    const backend = makeMock();
+    const s = await backend.session();
+    const sugg = vi.spyOn(backend, 'suggestions').mockResolvedValue(fake);
+    renderApp(<Rider />, { route: '/rider', backend });
+    const block = await screen.findByRole('region', { name: 'Popular from here at this hour' });
+    expect(sugg).toHaveBeenCalledWith(s.suggested_pickup.lat, s.suggested_pickup.lon, 3);
+    const items = within(block).getAllByRole('button');
+    expect(items.map((b) => b.textContent)).toEqual(['Forum Mallabout 23 rides an hour', 'Lalbaghless than 1 ride an hour']);
+    expect(screen.queryByText(/popular this evening/i)).not.toBeInTheDocument();
+    fireEvent.click(items[0]);
+    expect(await screen.findByRole('button', { name: /request fairfare/i })).toBeInTheDocument();
+    expect(screen.getAllByText('Forum Mall').length).toBeGreaterThan(0);
+  });
+
+  test('the mock computes them from its demand model', async () => {
+    const { backend } = renderApp(<Rider />, { route: '/rider' });
+    const block = await screen.findByRole('region', { name: 'Popular from here at this hour' });
+    const s = await backend.session();
+    const real = await backend.suggestions(s.suggested_pickup.lat, s.suggested_pickup.lon, 3);
+    expect(real.length).toBeGreaterThan(0);
+    expect(within(block).getAllByRole('button')).toHaveLength(real.length);
+    expect(within(block).getAllByRole('button')[0]).toHaveTextContent(real[0].name);
+  });
+
+  test('no block when there are none', async () => {
+    const empty = makeMock();
+    empty.suggestions = vi.fn().mockResolvedValue([]);
+    renderApp(<Rider />, { route: '/rider', backend: empty });
+    await screen.findByRole('button', { name: /where to\?/i });
+    await waitFor(() => expect(empty.suggestions).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(screen.queryByRole('region', { name: /popular/i })).not.toBeInTheDocument();
+  });
+
+  test('no block when the call fails', async () => {
+    const broken = makeMock();
+    broken.suggestions = vi.fn().mockRejectedValue(new Error('Not found.'));
+    renderApp(<Rider />, { route: '/rider', backend: broken });
+    await screen.findByRole('button', { name: /where to\?/i });
+    await waitFor(() => expect(broken.suggestions).toHaveBeenCalled());
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(screen.queryByRole('region', { name: /popular/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Not found.')).not.toBeInTheDocument();
   });
 });
 
@@ -144,13 +249,38 @@ describe('Rider: pick a place on the map', () => {
     expect(screen.getByText(/same place/i)).toBeInTheDocument();
   });
 
-  test('a tap outside the service area is refused', async () => {
+  test('a drop-off tapped too far outside the service area is refused', async () => {
     renderApp(<Rider />, { route: '/rider' });
     await screen.findByRole('button', { name: /where to\?/i });
     const map = await riderMap();
-    await tap(map, 12.3, 76.65);
-    expect(await screen.findByText(/outside fairfare's bengaluru area/i)).toBeInTheDocument();
+    await tap(map, 12.3, 76.65); // Mysuru, far beyond any drop-off
+    expect(await screen.findByText(/^Too far: that spot is \d+ km outside FairFare's Bengaluru area$/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /request fairfare/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /where to\?/i })).toBeInTheDocument();
+  });
+
+  test('a drop-off tapped a few km outside the area is priced, and the quote says how far out', async () => {
+    const backend = makeMock();
+    const reverse = vi.spyOn(backend, 'reverse');
+    renderApp(<Rider />, { route: '/rider', backend });
+    await screen.findByRole('button', { name: /where to\?/i });
+    const map = await riderMap();
+    await tap(map, 13.1, 77.596); // north of Hebbal, outside the zones
+    const r = await reverse.mock.results[0].value;
+    expect(r.can_dropoff).toBe(true);
+    expect(r.outside_km).toBeGreaterThan(1.5);
+    expect(await screen.findByRole('button', { name: /request fairfare/i })).toBeInTheDocument();
+    expect(await screen.findByText(`Drop-off ${fmtKmLong(r.outside_km)} outside FairFare's Bengaluru area: the fare covers the drive there`))
+      .toBeInTheDocument();
+  });
+
+  test('a pickup tapped outside the service area is refused', async () => {
+    renderApp(<Rider />, { route: '/rider' });
+    fireEvent.click(await screen.findByRole('button', { name: /change/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /choose on the map/i }));
+    const map = await riderMap();
+    await tap(map, 13.1, 77.596); // a drop-off could go here, a pickup cannot
+    expect(await screen.findByText(/^Pickups only inside FairFare's Bengaluru area: that spot is \d+(\.\d)? km outside it$/)).toBeInTheDocument();
+    expect(screen.getByText(/set your pickup on the map/i)).toBeInTheDocument();
   });
 });

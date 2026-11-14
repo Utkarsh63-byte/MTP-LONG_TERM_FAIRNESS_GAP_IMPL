@@ -152,6 +152,9 @@ class Ride:
     slots_added: int = 0
     token: int = 0
     _trip_path: object = None
+    pay: float = 0.0               # what the driver is paid: driver share x fare
+    outside_km: float = 0.0        # drop-off beyond the zones (straight line)
+    extra_min: float = 0.0         # minutes to drive that extra part
 
 
 @dataclass(eq=False)
@@ -183,6 +186,10 @@ class LiveEngine:
     patience_s = 900
     spotlight_fallback_s = 60      # a held rider-tab ride opens to the fleet after this
     min_group_for_ratio = 3        # drivers (>= 2 h online) per group before a PT/FT ratio
+    guarantee_after_s = 120        # a waiting background ride then goes to the best free driver
+    radius_growth_per_min = 0.5    # a rider-tab ride nobody can reach: +50% radius a minute,
+    radius_max_factor = 2.0        # up to twice the city's pickup radius
+    default_driver_share = 0.75    # drivers keep this share of the fare if the city sets none
     history_every_s = 600
     history_keep = 1000
     decisions_keep = 500
@@ -220,6 +227,10 @@ class LiveEngine:
         # first, so the presenter sees the rule choose between Ramesh, Suresh
         # and Mohan (and a Driver tab actually receives the ride).
         self.spotlight = True
+        # Service guarantee: a rider-tab ride is never left waiting while a free
+        # driver is within reach, and a background ride waits at most
+        # `guarantee_after_s`. Off = the rule's own "no action" is final.
+        self.guarantee = True
 
         self.persona_ids = [int(v) for v in runtime.persona_ids]
         self._personas = set(self.persona_ids)
@@ -233,6 +244,7 @@ class LiveEngine:
         self.zone_names = [runtime.bundle.node_name(z) for z in range(runtime.n_nodes)]
         self.rotation = float(runtime.meta.get("grid_rotation_deg") or 0.0)
         self.tariff = dict(runtime.meta.get("tariff") or {})
+        self.driver_share = float(self.tariff.get("driver_share", self.default_driver_share))
         self.currency = runtime.currency
         self.max_pickup_km = float(self.cfg.utility.max_pickup_km)
         self.min_hours_rate = float(self.cfg.fairness.min_hours_for_rate)
@@ -379,14 +391,20 @@ class LiveEngine:
         a_drv = res.assign_drv
         a_drop = (res.assign_slot.astype(float) + res.assign_occupancy) * self.slot_s
         done = a_drop <= self.start_t
-        self.earned = np.bincount(a_drv[done], weights=res.assign_utility[done],
+        # pay for the replayed trips: the driver's share of each ride's fare
+        a_pay = np.zeros(len(a_drv))
+        for k in np.flatnonzero(done):
+            ride = self._background_ride(int(res.assign_req[k]),
+                                         float(res.assign_slot[k]) * self.slot_s)
+            a_pay[k] = ride.pay
+        self.earned = np.bincount(a_drv[done], weights=a_pay[done],
                                   minlength=self.n).astype(float)
         self.trips_done = np.bincount(a_drv[done], minlength=self.n).astype(np.int64)
         for k in np.flatnonzero(done)[np.argsort(a_drop[done], kind="stable")]:
             i = int(res.assign_req[k])
             self.recent[int(a_drv[k])].append({
                 "t": _num(a_drop[k], 1), "clock": self.clock_str(a_drop[k]),
-                "ride_id": i + 1, "earn": _num(res.assign_utility[k], 2),
+                "ride_id": i + 1, "earn": _num(a_pay[k], 2),
                 "from": self.zone_names[int(rq.o[i])], "to": self.zone_names[int(rq.d[i])]})
 
         # "today" = since 00:00 of the current simulated day
@@ -396,7 +414,7 @@ class LiveEngine:
         self.day_online0 = self.online_acc - today_online
         today = done & (a_drop > day0)
         self.day_earned0 = self.earned - np.bincount(
-            a_drv[today], weights=res.assign_utility[today], minlength=self.n)
+            a_drv[today], weights=a_pay[today], minlength=self.n)
         self.day_trips0 = self.trips_done - np.bincount(a_drv[today], minlength=self.n)
 
         busy_until = st["busy_until"]
@@ -573,6 +591,10 @@ class LiveEngine:
                + float(t.get("per_min", 0.0)) * minutes)
         return max(float(t.get("min_fare", 0.0)), raw) * max(1.0, self.surge)
 
+    def _pay(self, fare: float) -> float:
+        """The driver's pay for a trip: their share of the rider's fare."""
+        return round(self.driver_share * float(fare), 2)
+
     def _slots_for(self, minutes: float) -> int:
         return max(1, int(math.ceil(minutes / self.slot_minutes)))
 
@@ -604,16 +626,48 @@ class LiveEngine:
             raise BadRequest("Spotlight must be true or false.")
         self.spotlight = bool(on)
 
-    def _spotlight_reachable(self, ride: Ride) -> bool:
-        """Could an online demo driver (free now or later) pick this ride up?
+    def set_guarantee(self, on) -> None:
+        """Never leave a rider waiting while a driver is free within reach (True)."""
+        if not isinstance(on, (bool, np.bool_)):
+            raise BadRequest("The service guarantee must be true or false.")
+        self.guarantee = bool(on)
 
-        A busy driver's ``node`` is where their trip ends, so it is where they
-        will be free; only rides some demo driver can reach are held for them.
+    def _focus_ids(self) -> list[int]:
+        """Drivers the presenter can watch: the personas and any driver open in a
+        Driver tab. Demo focus sends rider-tab rides to them first."""
+        return sorted(set(self.persona_ids) | {int(v) for v in np.flatnonzero(self.manual)})
+
+    def _radius(self, ride: Ride) -> float:
+        """Pickup radius for a ride: the city's, growing for a rider-tab ride that
+        nobody can reach (+50% a minute, at most twice the city's)."""
+        base = float(self.max_pickup_km)
+        if not (ride.manual and self.guarantee):
+            return base
+        minutes = int(max(0.0, self.t - ride.requested_at) // 60)
+        return base * min(self.radius_max_factor, 1.0 + self.radius_growth_per_min * minutes)
+
+    def _guarantee_reason(self, ride: Ride) -> str | None:
+        if not self.guarantee:
+            return None
+        if ride.manual or self.t - ride.requested_at >= self.guarantee_after_s - 1e-9:
+            return "guarantee"
+        return None
+
+    def _focus_reach(self, ride: Ride) -> list[int]:
+        """Online focus drivers who can reach this ride (free now or after a trip).
+
+        A busy driver's ``node`` is where their trip ends, so it is where they will
+        be free.
         """
         dist = self.graph.dist
-        return any(self.status[v] != OFFLINE and self._should_be_online(v)
-                   and float(dist[int(self.node[v]), ride.o]) <= self.max_pickup_km
-                   for v in self.persona_ids)
+        r = self._radius(ride)
+        return [v for v in self._focus_ids()
+                if self.status[v] != OFFLINE and self._should_be_online(v)
+                and float(dist[int(self.node[v]), ride.o]) <= r]
+
+    def _spotlight_reachable(self, ride: Ride) -> bool:
+        """Hold a demo-focus ride only while some focus driver can reach it."""
+        return bool(self._focus_reach(ride))
 
     def suggested_pickup(self) -> dict | None:
         """The Rider tab's default pickup: the place most demo drivers can reach.
@@ -728,11 +782,12 @@ class LiveEngine:
         else:
             rid = self._next_ride_id
             self._next_ride_id += 1
+        fare = self._fare(km, minutes)
         return Ride(id=rid, o=o, d=d, pickup=a, dropoff=b, pickup_name=self.zone_names[o],
                     dropoff_name=self.zone_names[d], requested_at=float(t),
                     expires_at=float(t) + self.patience_s, manual=False, rider_name=None,
-                    fare=self._fare(km, minutes), distance_km=km, duration_min=minutes,
-                    req_index=i)
+                    fare=fare, distance_km=km, duration_min=minutes,
+                    req_index=i, pay=self._pay(fare))
 
     def _spawn_background(self, i: int) -> None:
         s = self.surge
@@ -775,17 +830,35 @@ class LiveEngine:
         return lat, lon, (str(name) if name not in (None, "") else None)
 
     def _rider_trip(self, pickup, dropoff):
+        """A rider-tab trip: pickups inside the service area, drop-offs up to
+        `MAX_DROPOFF_OUT_KM` beyond it (the extra part priced by road distance)."""
         plat, plon, pname = self._parse_point(pickup, "pickup")
         dlat, dlon, dname = self._parse_point(dropoff, "drop-off")
         if geo.distance_km((plat, plon), (dlat, dlon)) < 0.05:
             raise BadRequest("The pickup and the drop-off are the same place; choose "
                              "somewhere to go.")
-        o = self.zones.zone_of(plat, plon)
-        d = self.zones.zone_of(dlat, dlon)
+        city = self.rt.meta.get("name", "the city")
+        o, out_o = self.zones.locate(plat, plon)
+        if out_o > 0:
+            raise BadRequest(f"Pickups must be inside FairFare's {city} area; this point is "
+                             f"{out_o:.0f} km outside it.")
+        d, out_d = self.zones.locate(dlat, dlon)
+        if out_d > geo.MAX_DROPOFF_OUT_KM:
+            raise BadRequest(f"That drop-off is {out_d:.0f} km outside FairFare's {city} "
+                             f"area; drop-offs can be at most "
+                             f"{geo.MAX_DROPOFF_OUT_KM:.0f} km outside it.")
         p = self._profile_now()
         km, minutes = self._trip_km_min(o, d, (plat, plon), (dlat, dlon), p)
+        extra_min = 0.0
+        if out_d > 0:
+            extra_km = geo.ROAD_FACTOR * out_d
+            speed = float(self.world.tt.city_speed[p])          # km/h at this hour
+            extra_min = extra_km / max(speed, 1.0) * 60.0 * self.traffic
+            km += extra_km
+            minutes += extra_min
         return ((plat, plon), pname or self.zone_names[o], o,
-                (dlat, dlon), dname or self.zone_names[d], d, km, minutes, p)
+                (dlat, dlon), dname or self.zone_names[d], d, km, minutes, p,
+                out_d, extra_min)
 
     def _pickup_eta(self, o: int, p: int) -> float | None:
         free = np.flatnonzero(self.status == IDLE)
@@ -801,23 +874,28 @@ class LiveEngine:
         return {"lat": round(float(pt[0]), 5), "lon": round(float(pt[1]), 5), "name": name}
 
     def quote(self, pickup, dropoff) -> dict:
-        a, an, o, b, bn, d, km, minutes, p = self._rider_trip(pickup, dropoff)
+        a, an, o, b, bn, d, km, minutes, p, out_d, _extra = self._rider_trip(pickup, dropoff)
         eta = self._pickup_eta(o, p)
-        return {"fare": _num(self._fare(km, minutes), 2), "currency": self.currency,
+        fare = self._fare(km, minutes)
+        return {"fare": _num(fare, 2), "currency": self.currency,
                 "distance_km": _num(km, 2), "duration_min": _num(minutes, 1),
                 "pickup_eta_min": _num(eta, 1), "traffic_factor": self.traffic,
                 "pickup": self._latlon(a, an), "dropoff": self._latlon(b, bn),
-                "pickup_zone": self.zone_names[o], "dropoff_zone": self.zone_names[d]}
+                "pickup_zone": self.zone_names[o], "dropoff_zone": self.zone_names[d],
+                "dropoff_outside_km": _num(out_d, 2), "driver_pay": _num(self._pay(fare), 2),
+                "driver_share": self.driver_share}
 
     def request_ride(self, pickup, dropoff, rider_name: str | None = None) -> dict:
         """A ride from the Rider tab; dispatched at the next 30 s boundary."""
-        a, an, o, b, bn, d, km, minutes, _p = self._rider_trip(pickup, dropoff)
+        a, an, o, b, bn, d, km, minutes, _p, out_d, extra = self._rider_trip(pickup, dropoff)
         rid = self._next_ride_id
         self._next_ride_id += 1
+        fare = self._fare(km, minutes)
         ride = Ride(id=rid, o=o, d=d, pickup=a, dropoff=b, pickup_name=an, dropoff_name=bn,
                     requested_at=self.t, expires_at=self.t + self.patience_s, manual=True,
                     rider_name=(str(rider_name) if rider_name else "Rider"),
-                    fare=self._fare(km, minutes), distance_km=km, duration_min=minutes)
+                    fare=fare, distance_km=km, duration_min=minutes, pay=self._pay(fare),
+                    outside_km=out_d, extra_min=extra)
         self._enqueue(ride)
         return self._ride_dict(ride)
 
@@ -993,7 +1071,8 @@ class LiveEngine:
         D = np.broadcast_to(rd[:, None], (m, k))
         U = self.du.utility(G, O, D, p)
         OC = self.du.occupancy_slots(G, O, D, p)
-        FS = np.array(self.du.feasible(G, O), dtype=bool)
+        radius = np.array([self._radius(r) for r in rows], float)
+        FS = np.asarray(self.graph.dist[G, O] <= radius[:, None], dtype=bool)
         for i, ride in enumerate(rows):
             if ride.declined:
                 FS[i, np.isin(cols, list(ride.declined))] = False
@@ -1036,13 +1115,13 @@ class LiveEngine:
             return
         p = self._profile_now()
         held: set[int] = set()
-        if self.spotlight and self.persona_ids:
+        focus = self._focus_ids()
+        if self.spotlight and focus:
             spot = [r for r in self._waiting.values()
                     if r.manual and self.t - r.requested_at < self.spotlight_fallback_s]
             if spot:
                 spot.sort(key=lambda r: (r.requested_at, r.id))
-                pcols = np.array([v for v in self.persona_ids if self.status[v] == IDLE],
-                                 np.int64)
+                pcols = np.array([v for v in focus if self.status[v] == IDLE], np.int64)
                 if len(pcols):
                     self._dispatch_round(spot, pcols, p, spotlight=True)
                 held = {r.id for r in spot
@@ -1061,26 +1140,30 @@ class LiveEngine:
         pairs = self._valid_pairs(raw, ctx)
         if hasattr(self.policy, "observe") and raw is not None and len(raw):
             self.policy.observe(ctx, np.asarray(raw, np.int64).reshape(-1, 2))
-        forced: set[int] = set()
-        if spotlight:
-            # A rule may "take no action" when every score is <= 0 (the research
-            # MDP's no-op). A presenter's ride should not hang on that: it goes to
-            # the rule's best-ranked free demo driver, and the decision says so.
-            used_r = {r for r, _ in pairs}
-            used_c = {c for _, c in pairs}
-            for r in range(ctx.m):
-                if r in used_r:
-                    continue
-                j = self._forced_pick(expl[r], used_c, ctx, r)
-                if j is not None:
-                    pairs.append((r, j))
-                    used_r.add(r)
-                    used_c.add(j)
-                    forced.add(r)
+        # A rule may "take no action" when every score is <= 0 (the research MDP's
+        # no-op). In a live service that leaves a rider waiting next to free
+        # drivers, so: demo-focus rides, rider-tab rides and background rides that
+        # waited `guarantee_after_s` go to the rule's best-ranked free driver in
+        # reach (one whose trip pays first), and the decision says why.
+        forced: dict[int, str] = {}
+        used_r = {r for r, _ in pairs}
+        used_c = {c for _, c in pairs}
+        for r in range(ctx.m):
+            if r in used_r:
+                continue
+            why = "focus" if spotlight else self._guarantee_reason(rows[r])
+            if why is None:
+                continue
+            j = self._forced_pick(expl[r], used_c, ctx, r)
+            if j is not None:
+                pairs.append((r, j))
+                used_r.add(r)
+                used_c.add(j)
+                forced[r] = why
         if not pairs:
             return
         counter = self._counterfactual(self.shadow, self.shadow_id, ctx, state,
-                                       [r for r, _ in pairs], force=spotlight)
+                                       [r for r, _ in pairs], force=set(forced))
         taken = frozenset(int(cols[c]) for _, c in pairs)
         nodes = self.node.copy()                  # zones as the policy saw them
         for r, c in pairs:
@@ -1089,23 +1172,23 @@ class LiveEngine:
                                                counter[1].get(r))
             dec = self._build_decision(ride, self.algo_id, expl[r], v, ctx, r, state, hours,
                                        p, cf, taken - {v}, nodes, spotlight=spotlight,
-                                       forced=r in forced)
+                                       forced=forced.get(r))
             if self.manual[v]:
                 self._make_offer(ride, v, dec["id"], p)
             else:
                 self._start_trip(ride, v, p, dec["id"], kind="assigned")
 
-    def _counterfactual(self, pol, algo_id, ctx, state, rows_needed, force: bool = False):
+    def _counterfactual(self, pol, algo_id, ctx, state, rows_needed, force=frozenset()):
         if pol is None:
             return None
         registry.resync(pol, state)
         ex = {r: registry.explain(pol, ctx, r) for r in rows_needed}
         pairs = self._valid_pairs(pol.assign(ctx), ctx)
         picks = {r: int(ctx.drv_idx[c]) for r, c in pairs}
-        if force:                       # same spotlight rule as the live policy
+        if force:                       # the same service rule as the live policy
             used_c = {c for _, c in pairs}
             for r in rows_needed:
-                if r in picks:
+                if r in picks or r not in force:
                     continue
                 j = self._forced_pick(ex[r], used_c, ctx, r)
                 if j is not None:
@@ -1129,7 +1212,7 @@ class LiveEngine:
     def _make_offer(self, ride: Ride, v: int, decision_id: int, p: int) -> None:
         g, o, d = int(self.node[v]), ride.o, ride.d
         pickup_min = float(self.tau[g, o, p]) * self.traffic
-        trip_min = float(self.tau[o, d, p]) * self.traffic
+        trip_min = float(self.tau[o, d, p]) * self.traffic + ride.extra_min
         u = float(self.world.utility(g, o, d, p))
         oid = self._next_offer_id
         self._next_offer_id += 1
@@ -1163,7 +1246,7 @@ class LiveEngine:
             u, slots = offer.utility, offer.slots
         else:
             pickup_min = float(self.tau[g, o, p]) * self.traffic
-            trip_min = float(self.tau[o, d, p]) * self.traffic
+            trip_min = float(self.tau[o, d, p]) * self.traffic + ride.extra_min
             u = float(self.world.utility(g, o, d, p))
             slots = self._slots_for(pickup_min + trip_min)
         self.cum_utility[v] += u
@@ -1236,7 +1319,7 @@ class LiveEngine:
         ride.status = "completed"
         ride.dropped_at = self.t
         ride.ended_at = self.t
-        self.earned[v] += ride.utility
+        self.earned[v] += ride.pay
         self.trips_done[v] += 1
         self.lat[v], self.lon[v] = ride.dropoff
         if path is not None and path.bearings:
@@ -1245,8 +1328,8 @@ class LiveEngine:
         self.ride_of[v] = -1
         self.busy_until[v] = np.nan
         self.recent[v].append({"t": _num(self.t, 1), "clock": self.clock_str(),
-                               "ride_id": ride.id, "earn": _num(ride.utility, 2),
-                               "from": self.zone_names[ride.o], "to": self.zone_names[ride.d]})
+                               "ride_id": ride.id, "earn": _num(ride.pay, 2),
+                               "from": ride.pickup_name, "to": ride.dropoff_name})
         if self._should_be_online(v):
             self.status[v] = IDLE
             self.idle_since[v] = self.t
@@ -1255,7 +1338,7 @@ class LiveEngine:
         self._finish(ride)
         self._event("completed", ride, v, ride.decision_id,
                     text=f"{short_name(self.names[v])} dropped off ride #{ride.id} at "
-                         f"{ride.dropoff_name} and earned {self._money(ride.utility)}")
+                         f"{ride.dropoff_name} and earned {self._money(ride.pay)}")
 
     # ==================================================================
     # offers
@@ -1334,7 +1417,9 @@ class LiveEngine:
                 "dropoff": self._latlon(ride.dropoff, ride.dropoff_name),
                 "pickup_km": _num(offer.pickup_km, 2), "pickup_min": _num(offer.pickup_min, 1),
                 "trip_km": _num(offer.trip_km, 2), "trip_min": _num(offer.trip_min, 1),
-                "earn": _num(offer.utility, 2), "fare": _num(offer.fare, 2),
+                "earn": _num(ride.pay, 2), "fare": _num(offer.fare, 2),
+                "driver_share": self.driver_share,
+                "dispatch_value": _num(offer.utility, 2),
                 "trip_value": _num(offer.trip_value, 2),
                 "deadhead_cost": _num(offer.deadhead_cost, 2),
                 "traffic_factor": offer.traffic,
@@ -1355,6 +1440,7 @@ class LiveEngine:
                 "access_penalty": _num(r["access_penalty"]), "future": _num(r["future"]),
                 "score": _num(r["score"]), "hours_week": _num(h, 2),
                 "rate": _num(state.cum_utility[v] / h, 2) if h > 1e-9 else None,
+                "pay_rate": _num(self.earned[v] / h, 2) if h > 1e-9 else None,
                 "busy_share": _num(min(1.0, float(state.busy_slots[v]) / so_far), 3),
                 "chosen": bool(chosen)}
 
@@ -1369,7 +1455,7 @@ class LiveEngine:
 
     def _build_decision(self, ride: Ride, algo_id: str, rows: list, chosen, ctx, row: int,
                         state, hours, p: int, counter=None, taken=frozenset(),
-                        nodes=None, spotlight: bool = False, forced: bool = False) -> dict:
+                        nodes=None, spotlight: bool = False, forced: str | None = None) -> dict:
         """Record one decision; `nodes` is the driver zones before this round moved anyone."""
         nodes = self.node.copy() if nodes is None else nodes
         did = self._next_decision_id
@@ -1396,10 +1482,19 @@ class LiveEngine:
             label = self._algo_label(algo_id)
             if label.startswith("The "):                 # "the old rule", but "FairFare"
                 label = "t" + label[1:]
-            dec["explanation"] = (
-                f"Spotlight mode: every score was at or below zero, so {label} would "
-                f"normally let the ride wait; it goes to its best-ranked demo driver "
-                f"instead. " + dec["explanation"])
+            if forced == "focus":
+                why = ("it goes to the best-ranked of the drivers you are watching "
+                       "(demo focus)")
+            elif ride.manual:
+                why = ("a rider is never left waiting while a driver is free within reach, "
+                       "so it goes to the best-ranked one")
+            else:
+                mins = (self.t - ride.requested_at) / 60.0
+                why = (f"after {mins:.0f} minutes of waiting a rider is never left waiting "
+                       f"while a driver is free within reach, so it goes to the best-ranked "
+                       f"one")
+            dec["explanation"] = (f"Every score was at or below zero, so {label} would "
+                                  f"normally let the ride wait; {why}. " + dec["explanation"])
         self._decisions[did] = dec
         while len(self._decisions) > self.decisions_keep:
             self._decisions.popitem(last=False)
@@ -1409,7 +1504,7 @@ class LiveEngine:
         h = float(hours[v])
         if h < 0.05:
             return "who has only just come online"
-        return f"who makes {self._money(state.cum_utility[v] / h)} an hour so far"
+        return f"with {self._money(state.cum_utility[v] / h)} of value an hour so far"
 
     def _explanation(self, algo_id: str, rows: list, chosen, o: int, state, hours, nodes,
                      taken=frozenset()) -> str:
@@ -1457,7 +1552,7 @@ class LiveEngine:
                 return (f"{lead} because {me} is closer to the pickup ({km_c:.1f} km "
                         f"against {km_r:.1f} km).")
             if algo_id == "maxmin_rate":
-                return (f"{lead} because {me} has the lowest pay per hour among the drivers "
+                return (f"{lead} because {me} has the lowest value per hour among the drivers "
                         f"within 25% of the best trip value.")
             if algo_id == "nash_hours":
                 return (f"{lead} because the trip adds more hours-weighted Nash welfare with "
@@ -1471,7 +1566,7 @@ class LiveEngine:
             why = (f"the trip is worth more with {me} ({self._money(c['value'])} against "
                    f"{self._money(r['value'])}; pickup {km_c:.1f} km against {km_r:.1f} km)")
         elif key == "pay" and c["pay_penalty"] < 0:
-            why = (f"giving it to {me} evens out pay the most (pay penalty "
+            why = (f"giving it to {me} evens out value per hour the most (pay penalty "
                    f"{c['pay_penalty']:.2f} against {r['pay_penalty']:.2f})")
         elif key == "pay":
             why = (f"giving it to {them} would widen the pay gap more (pay penalty "
@@ -1550,7 +1645,14 @@ class LiveEngine:
         elif st in ("searching", "offered", "completed"):
             route = self._trip_path(ride).coords()
         show_driver = v >= 0 and st in ("arriving", "on_trip", "completed")
+        among = None
+        if (st in ("searching", "offered") and ride.manual and self.spotlight
+                and self.t - ride.requested_at < self.spotlight_fallback_s):
+            reach = self._focus_reach(ride)
+            among = [self.names[x] for x in reach] or None
         return {"id": ride.id, "status": st, "manual": ride.manual,
+                "searching_among": among,
+                "dropoff_outside_km": _num(ride.outside_km, 2),
                 "rider_name": ride.rider_name,
                 "pickup": self._latlon(ride.pickup, ride.pickup_name),
                 "dropoff": self._latlon(ride.dropoff, ride.dropoff_name),
@@ -1627,7 +1729,9 @@ class LiveEngine:
                 "demo_start_t": int(rt.demo_start_slot * self.slot_s), "n_drivers": self.n,
                 "dispatch_interval_s": self.dispatch_interval_s,
                 "offer_timeout_s": self.offer_timeout_s,
-                "spotlight": self.spotlight, "suggested_pickup": self.suggested_pickup()}
+                "spotlight": self.spotlight, "suggested_pickup": self.suggested_pickup(),
+                "guarantee": self.guarantee, "focus_ids": self._focus_ids(),
+                "driver_share": self.driver_share}
 
     # ------------------------------------------------------------------
     def _rate_stats(self, cum, hours) -> dict:
@@ -1652,6 +1756,82 @@ class LiveEngine:
                 "rate_pt": _num(pt), "rate_var": _num(tot), "rate_within": _num(win),
                 "rate_between": _num(btw) if enough else None, "gini_rate": _num(gini(rho))}
 
+    def _pay_stats(self, hours) -> dict:
+        """Take-home pay per hour by group (same 2 h and 3-driver rules as above)."""
+        ok = np.asarray(hours, float) >= self.min_hours_rate
+        none = {"pay_ratio": None, "pay_ft": None, "pay_pt": None}
+        if not ok.any():
+            return none
+        rho = self.earned[ok] / np.asarray(hours, float)[ok]
+        grp = np.asarray(self.group)[ok]
+        n_ft, n_pt = int((grp == 0).sum()), int((grp == 1).sum())
+        ft = float(rho[grp == 0].mean()) if n_ft else float("nan")
+        pt = float(rho[grp == 1].mean()) if n_pt else float("nan")
+        enough = min(n_ft, n_pt) >= self.min_group_for_ratio
+        ratio = pt / ft if enough and math.isfinite(ft) and math.isfinite(pt) and ft else None
+        return {"pay_ratio": _num(ratio), "pay_ft": _num(ft), "pay_pt": _num(pt)}
+
+    def drivers(self) -> list:
+        """Every driver, briefly: for the Driver tab's driver picker."""
+        secs = self.online_seconds()
+        out = []
+        for v in range(self.n):
+            h = float(secs[v]) / 3600.0
+            st = int(self.status[v])
+            car = self.cars[v]
+            out.append({"id": v, "name": self.names[v], "group": int(self.group[v]),
+                        "group_name": GROUP_NAMES.get(int(self.group[v]), "driver"),
+                        "status": STATUS_NAMES[st], "online": st != OFFLINE,
+                        "manual": bool(self.manual[v]), "persona": v in self._personas,
+                        "zone": self.zone_names[self._zone_now(v)],
+                        "hours_week": _num(h, 2), "pay_week": _num(self.earned[v], 2),
+                        "pay_rate": _num(self.earned[v] / h, 2) if h >= 0.05 else None,
+                        "trips": int(self.trips_done[v]), "car": car["car"],
+                        "rating": car["rating"]})
+        return out
+
+    def suggestions(self, lat, lon, limit: int = 4) -> list:
+        """The busiest destinations from this point's zone at this hour of the week.
+
+        Rides per hour = trips from that zone to each destination at the same
+        weekday and hour in the weeks before the test week (the city's trip data;
+        Bengaluru's is synthetic), averaged over those weeks.
+        """
+        lat, lon = float(lat), float(lon)
+        o, _out = self.zones.locate(lat, lon)
+        od = self.sc.demand.od
+        H = od.shape[2]
+        h = int(self.tl.hour_index[min(self._slot_now(), self.T - 1)])
+        hours = [h - 168 * k for k in range(1, 6) if 0 <= h - 168 * k < H] or \
+                [x for x in (h,) if 0 <= x < H]
+        if not hours:
+            return []
+        rate = od[o, :, hours].astype(float).mean(axis=0)
+        by_zone: dict[int, list] = {}
+        for pl in self.places:
+            by_zone.setdefault(int(pl["node_id"]), []).append(pl)
+        out, seen = [], set()
+        for d in np.argsort(-rate, kind="stable"):
+            d = int(d)
+            if rate[d] <= 0 or len(out) >= int(limit):
+                break
+            options = [pl for pl in by_zone.get(d, [])
+                       if geo.distance_km((lat, lon), (pl["lat"], pl["lon"])) > 0.3]
+            if options:
+                pl = options[0]
+                name, plat, plon, kind = pl["name"], pl["lat"], pl["lon"], pl["kind"]
+            else:
+                (plat, plon), name, kind = self.zones.centroid(d), self.zone_names[d], "area"
+                if geo.distance_km((lat, lon), (plat, plon)) <= 0.3:
+                    continue
+            if name in seen:
+                continue
+            seen.add(name)
+            out.append({"name": name, "lat": round(float(plat), 5), "lon": round(float(plon), 5),
+                        "kind": kind, "zone": self.zone_names[d],
+                        "rides_per_hour": round(float(rate[d]), 1)})
+        return out
+
     @staticmethod
     def _history_point(t: float, stats: dict, total: float) -> list:
         r, b = stats["rate_ratio"], stats["rate_between"]
@@ -1673,6 +1853,7 @@ class LiveEngine:
         scatter = [[round(float(hours[v]), 2), round(float(self.cum_utility[v]), 2),
                     int(self.group[v]), int(v)] for v in np.flatnonzero(ever)]
         out = dict(stats)
+        out.update(self._pay_stats(hours))
         out.update({
             "util_var": _num(np.var(nu)) if len(nu) else None,
             "idle_now": int((st == IDLE).sum()),
@@ -1803,7 +1984,7 @@ class LiveEngine:
         name = first_name(self.names[chosen])
         if h < 0.05:
             return f"{name}, who has only just come online"
-        return f"{name} ({self._money(state.cum_utility[chosen] / h)} an hour so far)"
+        return f"{name} ({self._money(state.cum_utility[chosen] / h)} of value an hour so far)"
 
     def _story_dict(self, name, title, sentences, ride: Ride, drivers, decisions) -> dict:
         text = " ".join(s.strip() for s in sentences if s and s.strip())
@@ -1833,9 +2014,9 @@ class LiveEngine:
         g = GROUP_NAMES.get(int(self.group[v]), "driver")
         h = float(hours[v])
         e = float(state.cum_utility[v])
-        rate = f"{self._money(e / h)} an hour" if h > 0.05 else "no hours yet"
-        return (f"{nm} is {g}: {h:.1f} hours online this week, {self._money(e)} earned, "
-                f"{rate}.")
+        rate = f"{self._money(e / h)} of value an hour" if h > 0.05 else "no hours yet"
+        return (f"{nm} is {g}: {h:.1f} hours online this week, {self._money(e)} of trip "
+                f"value, {rate}.")
 
     def _story_friday(self) -> dict:
         ramesh, suresh = self.persona_ids[0], self.persona_ids[1]
@@ -1859,7 +2040,7 @@ class LiveEngine:
                      self._status_note(ramesh), self._status_note(suresh),
                      f"The old rule, which evens out weekly totals, sends "
                      f"{self._choice_text(kang_v, state, hours)}; FairFare, which evens out "
-                     f"pay per hour, sends {self._choice_text(ours_v, state, hours)}."] + notes
+                     f"value per hour, sends {self._choice_text(ours_v, state, hours)}."] + notes
         return self._story_dict("friday-6pm", title, sentences, ride,
                                 [self._story_driver(v, ride.o, state, hours) for v in featured],
                                 decisions)
@@ -1914,8 +2095,8 @@ class LiveEngine:
         featured = _unique([mohan, kang_v, ours_v])
         nm = first_name(self.names[mohan])
         h = float(hours[mohan])
-        rate = (f"{self._money(state.cum_utility[mohan] / h)} an hour so far" if h > 0.05
-                else "no pay yet")
+        rate = (f"{self._money(state.cum_utility[mohan] / h)} of value an hour so far"
+                if h > 0.05 else "no trip value yet")
         st = int(self.status[mohan])
         if st == IDLE:
             idle = max(0.0, (self.t - float(self.idle_since[mohan])) / 60.0)

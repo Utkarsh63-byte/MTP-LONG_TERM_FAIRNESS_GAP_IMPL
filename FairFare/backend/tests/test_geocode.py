@@ -80,7 +80,7 @@ def test_osm_results_are_parsed_deduplicated_and_tagged(city):
 def test_photon_is_asked_politely_inside_the_city_box(city):
     fake = FakePhoton([_feature("Blue Door Cafe", *_inside(city))])
     G.Geocoder(fetch=fake).search(city, "blue door", limit=4)
-    url, params, headers = fake.calls[0]
+    url, params, headers = next(c for c in fake.calls if "bbox" in c[1])
     assert url == G.PHOTON + "/api/"
     x0, y0, x1, y1 = city.bbox
     assert params["bbox"] == f"{x0},{y0},{x1},{y1}"
@@ -148,3 +148,46 @@ def test_photon_finds_a_real_place_in_new_york():
     out = G.Geocoder().search(city, "Empire State Building", limit=5)
     hit = next(r for r in out["results"] if "Empire State" in r["name"])
     assert hit["in_area"] is True and abs(hit["lat"] - 40.748) < 0.01
+
+
+# ---------------------------------------------------------------- user test 2
+class TwoBoxPhoton(FakePhoton):
+    """Box search answers with in-city places; the wide search with everything."""
+
+    def __init__(self, box, wide):
+        super().__init__()
+        self.box, self.wide = list(box), list(wide)
+
+    def __call__(self, url, params, headers, timeout):
+        self.calls.append((url, dict(params), dict(headers)))
+        feats = self.box if "bbox" in params else self.wide
+        return {"type": "FeatureCollection", "features": feats[: int(params.get("limit", 8))]}
+
+
+def test_the_wide_search_always_runs_and_exact_names_come_first(city):
+    lat, lon = _inside(city)
+    box = [_feature(f"Harbour Bridge {k}", lat, lon) for k in range(6)]
+    wide = [_feature("Harbour", lat + 0.25, lon, osm_key="place", osm_value="suburb")]
+    geo = G.Geocoder(fetch=TwoBoxPhoton(box, wide), min_interval_s=0)
+    out = geo.search(city, "harbour", limit=8)
+    names = [r["name"] for r in out["results"]]
+    assert "Harbour" in names                         # found although the box had plenty
+    assert names[0] == "Harbour" or names[0].lower() == "harbour"
+
+
+def test_results_say_where_they_can_be_used(city):
+    lat, lon = _inside(city)
+    near_out = _feature("Lighthouse Point", lat + 0.12, lon, osm_key="tourism",
+                        osm_value="attraction")           # about 13 km outside
+    far = _feature("Faraway Airport", 50.0, 8.0, osm_key="aeroway", osm_value="aerodrome")
+    inside = _feature("Blue Door Cafe", lat, lon)
+    geo = G.Geocoder(fetch=TwoBoxPhoton([inside], [near_out, far]), min_interval_s=0)
+    out = {r["name"]: r for r in geo.search(city, "point", limit=8)["results"]}
+    cafe = geo.search(city, "blue door", limit=8)["results"]
+    cafe = next(r for r in cafe if r["name"] == "Blue Door Cafe")
+    assert cafe["can_pickup"] and cafe["can_dropoff"] and cafe["outside_km"] == 0
+    lp = out["Lighthouse Point"]
+    assert not lp["can_pickup"] and lp["can_dropoff"] and 5 < lp["outside_km"] < 30
+    fa = next(r for r in geo.search(city, "faraway", limit=8)["results"]
+              if r["name"] == "Faraway Airport")
+    assert not fa["can_pickup"] and not fa["can_dropoff"] and fa["outside_km"] > 100

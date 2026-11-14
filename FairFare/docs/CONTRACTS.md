@@ -379,6 +379,26 @@ Rules:
    the spotlight. `session()["suggested_pickup"]` is the place most demo drivers
    can reach. Persona homes are chosen within 0.8 x `max_pickup_km` of each other.
 10. A ride whose pickup and drop-off are under 50 m apart is refused (400).
+11. **Pay vs value** (user test 2). *Pay* = what a driver takes home = the city's
+    `tariff.driver_share` (0.75 New York and Chicago, 0.80 Bengaluru) x the rider's
+    fare; always positive; credited at drop-off (`earned`, `Persona.week/today`,
+    `recent.earn`, `Offer.earn`, `Metrics.pay_*`). *Value* = the thesis's dispatch
+    score of a trip, `trip_value - deadhead_cost` (loaded km at `fare_per_km`, less in
+    traffic, minus the empty drive at the same rate); it can be negative; it is what
+    the rules rank and balance (`cum_utility`, `Candidate.value/rate`,
+    `Metrics.rate_*`, `Offer.dispatch_value`). Never show value as pay.
+12. **Service guarantee** (`set_guarantee`, on by default): if the rule takes no
+    action, a rider-tab ride goes to the rule's best-ranked free driver in reach at
+    once, and a background ride after `guarantee_after_s = 120` s of waiting (a trip
+    whose value is positive is preferred). A rider-tab ride nobody can reach gets a
+    pickup radius that grows 50% a minute, up to 2x `max_pickup_km`.
+13. **Demo focus** (the `spotlight` switch): the focus drivers are the three personas
+    **plus any driver open in a Driver tab** (`Session.focus_ids`).
+    `Ride.searching_among` names the focus drivers who can reach a searching
+    rider-tab ride (null = every driver competes).
+14. **Service area**: pickups must be inside it (a zone polygon, or within 1.5 km of
+    a zone centre); drop-offs may be up to 30 km outside it, priced with 1.3 road km
+    per straight-line km at the city's speed for that hour (`dropoff_outside_km`).
 
 ### 6.3 Geometry (`engine/geometry.py`)
 
@@ -409,7 +429,7 @@ Errors: HTTP 4xx with `{"detail": "plain sentence"}`. Coordinates rounded to 5 d
 | GET | `/api/algorithms?city=nyc` | `[{id,name,family,short,gaps,model,trained,available}]` |
 | GET | `/api/session` | `Session` |
 | POST | `/api/session` | `{"city","algorithm","speed"}` (all optional) resets; returns `Session` |
-| POST | `/api/session/control` | `{"action": "play"\|"pause"\|"speed"\|"algorithm"\|"traffic"\|"surge"\|"spotlight", "value": ...}` returns `Session` (`spotlight` takes true/false) |
+| POST | `/api/session/control` | `{"action": "play"\|"pause"\|"speed"\|"algorithm"\|"traffic"\|"surge"\|"spotlight"\|"guarantee", "value": ...}` returns `Session` (`spotlight`, `guarantee` take true/false) |
 | POST | `/api/quote` | `{"pickup": LatLon, "dropoff": LatLon}` returns `Quote` |
 | POST | `/api/rides` | `{"pickup": LatLon, "dropoff": LatLon, "rider_name"?}` returns `Ride` |
 | GET | `/api/rides/{id}` | `Ride` |
@@ -422,7 +442,9 @@ Errors: HTTP 4xx with `{"detail": "plain sentence"}`. Coordinates rounded to 5 d
 | GET | `/api/compare/{city}?a=kang&b=ours` | `Compare` (from `data/results`, 404 if not computed) |
 | GET | `/api/results/{city}` | `Results` (from `data/results`, 404 if not computed) |
 | GET | `/api/learn` | `Learn` (from `fairfare.algorithms.learn.build_learn()`) |
-| GET | `/api/search?q=&city=&limit=8` | `Search` (city places and zones first, then OpenStreetMap via Photon; `city` defaults to the session city) |
+| GET | `/api/search?q=&city=&limit=8` | `Search` (city places and zones, plus OpenStreetMap via Photon inside the city box **and** wider; exact names first; `city` defaults to the session city) |
+| GET | `/api/drivers` | `[DriverSummary]` for every driver (the Driver tab's picker) |
+| GET | `/api/suggestions?lat=&lon=&limit=4` | `[Suggestion]` computed from the trip data |
 | GET | `/api/reverse?lat=&lon=&city=` | `SearchResult` naming a tapped point (Photon reverse; offline: nearest place or zone) |
 | POST | `/api/scenario/{name}` | `friday-6pm` \| `rush-hour` \| `mohan-waiting`; returns `Story` |
 | GET | `/` and any non-`/api` path | `frontend/dist/index.html` (SPA), static assets from `frontend/dist` |
@@ -437,11 +459,20 @@ LatLon   {"lat": 41.88, "lon": -87.63, "name": "Willis Tower"}          // name 
 Session  {"city","city_name","algorithm","algorithm_name","speed","running","loading",
           "t","clock","sim_iso","currency","traffic","surge","persona_ids":[200,201,202],
           "demo_start_t","n_drivers","dispatch_interval_s","offer_timeout_s",
-          "spotlight": true,             // rider-tab rides go to the 3 demo drivers first
-          "suggested_pickup": LatLon|null} // the place most demo drivers can reach (Rider default)
+          "spotlight": true,             // demo focus: rider-tab rides go to focus drivers first
+          "suggested_pickup": LatLon|null, // the place most demo drivers can reach (Rider default)
+          "guarantee": true,             // never leave a rider waiting next to a free driver
+          "focus_ids": [200,201,202],    // personas + drivers open in a Driver tab
+          "driver_share": 0.75}          // drivers keep this share of the fare
+DriverSummary {"id","name","group","group_name","status","online","manual","persona",
+               "zone","hours_week","pay_week","pay_rate","trips","car","rating"}
+Suggestion {"name","lat","lon","kind","zone","rides_per_hour"}   // busiest destinations from
+                                         // the pickup's zone at this weekday and hour (trip data)
 Search   {"query","city","results":[SearchResult],"online": bool}  // online false = OSM unreachable
 SearchResult {"name","label","lat","lon","kind","source":"place"|"zone"|"osm",
-              "node_id"|null,"zone"|null,"in_area": bool}   // in_area false = outside the service area
+              "node_id"|null,"zone"|null,"in_area": bool,   // in_area false = outside the area
+              "outside_km": 0.0,             // straight-line km beyond the service area
+              "can_pickup": bool, "can_dropoff": bool}   // drop-offs up to 30 km outside
 Quote    {"fare","currency","distance_km","duration_min","pickup_eta_min"|null,
           "traffic_factor","pickup":LatLon,"dropoff":LatLon,"pickup_zone","dropoff_zone"}
 Ride     {"id","status","manual","rider_name","pickup":LatLon,"dropoff":LatLon,
@@ -462,7 +493,12 @@ Persona  {"id","name","persona","group","group_name","online","manual","status",
 Offer    {"id","ride_id","driver_id","decision_id","pickup":LatLon,"dropoff":LatLon,
           "pickup_km","pickup_min","trip_km","trip_min","earn","fare",
           "traffic_factor","expires_in_s",
-          "trip_value","deadhead_cost"}   // earn = trip_value - deadhead_cost (money utility)
+          "driver_share",                 // earn = driver_share x fare: the driver's pay, > 0
+          "dispatch_value","trip_value","deadhead_cost"}  // the rule's score: trip_value - deadhead_cost
+Quote and Ride also carry "dropoff_outside_km"; Quote "driver_pay","driver_share";
+Ride "searching_among": [names]|null.  Candidate also "pay_rate" ("rate" = value per hour).
+Metrics also "pay_ratio","pay_ft","pay_pt" (take-home pay per hour; "rate_*" = value).
+ResultRow also "pay_ratio","pay_ft","pay_pt","pay_total"; Compare frames also "pay_ratio".
 Decision {"id","t","clock","ride_id","algorithm","algorithm_name","chosen_driver_id",
           "chosen_name","candidates":[Candidate],
           "counterfactual":{"algorithm","algorithm_name","chosen_driver_id","chosen_name",

@@ -24,9 +24,9 @@ from .engine import geometry as geo
 
 PHOTON = "https://photon.komoot.io"
 USER_AGENT = "FairFare/0.1 (ride-hailing fairness demo; M.Tech thesis)"
-RESULT_KEYS = {"name", "label", "lat", "lon", "kind", "source", "node_id", "zone", "in_area"}
+RESULT_KEYS = {"name", "label", "lat", "lon", "kind", "source", "node_id", "zone", "in_area",
+               "outside_km", "can_pickup", "can_dropoff"}
 MIN_QUERY = 2              # shorter queries are answered from local places only
-SNAP_KM = 1.5              # inside the box and this close to a zone centre counts as served
 DUP_KM = 0.15              # same name this close to a local place is a duplicate
 
 
@@ -57,25 +57,24 @@ class CitySearch:
                    node_lat=[float(x) for x in bundle.nodes.lat],
                    node_lon=[float(x) for x in bundle.nodes.lon])
 
-    def locate(self, lat: float, lon: float) -> tuple[int | None, str | None, bool]:
-        """(zone id, zone name, served?) for a point."""
-        x0, y0, x1, y1 = self.bbox
-        if not (x0 <= lon <= x1 and y0 <= lat <= y1):
-            return None, None, False
-        z = self.zones.zone_of(lat, lon)
-        inside = self.zones.contains(z, lat, lon)
-        if not inside:
-            c = self.zones.centroid(z)
-            if geo.distance_km((lat, lon), c) > SNAP_KM:
-                return None, None, False
-        return int(z), self.node_names[z], True
+    def locate(self, lat: float, lon: float) -> tuple[int | None, str | None, float]:
+        """(zone id, zone name, km outside the service area) for a point.
+
+        Uses the engine's rule (``geometry.ZoneIndex.locate``), so search and the
+        live engine agree on what can be a pickup or a drop-off.
+        """
+        z, out = self.zones.locate(lat, lon)
+        if out > 0:
+            return None, None, float(out)
+        return int(z), self.node_names[z], 0.0
 
 
 def _result(city: CitySearch, name, lat, lon, kind, source, label="") -> dict:
-    z, zname, ok = city.locate(float(lat), float(lon))
+    z, zname, out = city.locate(float(lat), float(lon))
     return {"name": str(name), "label": str(label or (zname or "")), "lat": round(float(lat), 6),
             "lon": round(float(lon), 6), "kind": kind, "source": source, "node_id": z,
-            "zone": zname, "in_area": ok}
+            "zone": zname, "in_area": out == 0, "outside_km": round(out, 1),
+            "can_pickup": out == 0, "can_dropoff": out <= geo.MAX_DROPOFF_OUT_KM}
 
 
 def _match_rank(name: str, q: str) -> int | None:
@@ -225,17 +224,25 @@ class Geocoder:
         online = True
         osm: list = []
         if len(norm) >= MIN_QUERY:
+            # Two searches at once: inside the city's box (streets, shops, stops) and
+            # a wide one biased to the city centre (boroughs, suburbs, airports), so
+            # a place that exists always shows, with where it can be used.
+            from concurrent.futures import ThreadPoolExecutor
+
             x0, y0, x1, y1 = city.bbox
             base = {"q": " ".join(query.split()), "limit": limit, "lang": "en"}
-            try:
-                osm = self._features(city, self._get("/api/", {**base, "bbox": f"{x0},{y0},{x1},{y1}"}))
-                if len(osm) < max(2, limit // 2):
-                    lat, lon = city.center
-                    wide = self._features(city, self._get("/api/", {**base, "lat": lat, "lon": lon}))
-                    osm += wide
-            except Exception:                          # offline, throttled, bad reply
-                online = False
-                osm = []
+            lat, lon = city.center
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                jobs = [ex.submit(self._get, "/api/", {**base, "bbox": f"{x0},{y0},{x1},{y1}"}),
+                        ex.submit(self._get, "/api/", {**base, "lat": lat, "lon": lon})]
+                answered = 0
+                for job in jobs:
+                    try:
+                        osm += self._features(city, job.result())
+                        answered += 1
+                    except Exception:                  # offline, throttled, bad reply
+                        pass
+            online = answered > 0
         results = list(local)
         for r in osm:
             dup = any(r["name"].lower() == x["name"].lower()
@@ -244,6 +251,14 @@ class Geocoder:
             same_local = any(r["name"].lower() == p["name"].lower() for p in city.places)
             if not dup and not same_local:
                 results.append(r)
+
+        def rank(item):
+            k, r = item
+            n = r["name"].lower()
+            match = 0 if n == norm else (1 if n.startswith(norm) else 2)
+            return (match, 0 if r["in_area"] else (1 if r["can_dropoff"] else 2), k)
+
+        results = [r for _, r in sorted(enumerate(results), key=rank)]
         results = results[: limit + len(local)]
         out = {"query": query, "city": city.id, "results": results, "online": online}
         if online and len(norm) >= MIN_QUERY:

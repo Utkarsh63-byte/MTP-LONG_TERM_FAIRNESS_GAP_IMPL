@@ -20,6 +20,11 @@ import numpy as np
 KM_PER_DEG_LAT = 110.574
 _SMALL_RING = 64            # rings up to this size are tested in plain Python
 
+# Service area (shared by the live engine and place search)
+SNAP_KM = 1.5               # this close to a zone centre counts as inside the area
+MAX_DROPOFF_OUT_KM = 30.0   # drop-offs may lie up to this far beyond the area
+ROAD_FACTOR = 1.3           # road km per straight-line km beyond the area
+
 
 def km_per_deg_lon(lat: float) -> float:
     return 111.320 * math.cos(math.radians(lat))
@@ -178,6 +183,19 @@ class ZoneIndex:
         dx = (self._clon - lon) * self._kx
         dy = (self._clat - lat) * KM_PER_DEG_LAT
         return int(np.argmin(dx * dx + dy * dy))
+
+    def locate(self, lat: float, lon: float) -> tuple[int, float]:
+        """(zone, km outside the service area); 0 km when the point is served.
+
+        A point is served when it lies in a zone polygon or within `SNAP_KM` of a
+        zone centre (gaps between zones, river banks). Otherwise the distance is
+        the straight line to the nearest zone centre.
+        """
+        z = self.zone_of(lat, lon)
+        if self.contains(z, lat, lon):
+            return z, 0.0
+        far = distance_km((lat, lon), self.centroid(z))
+        return z, (0.0 if far <= SNAP_KM else far)
 
     def zone_of(self, lat: float, lon: float) -> int:
         """The zone whose polygon holds the point, else the nearest centroid."""

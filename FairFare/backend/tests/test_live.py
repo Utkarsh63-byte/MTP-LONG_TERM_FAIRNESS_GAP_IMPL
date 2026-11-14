@@ -14,12 +14,15 @@ from fairfare.sim import adapter as A
 SESSION_KEYS = {"city", "city_name", "algorithm", "algorithm_name", "speed", "running",
                 "loading", "t", "clock", "sim_iso", "currency", "traffic", "surge",
                 "persona_ids", "demo_start_t", "n_drivers", "dispatch_interval_s",
-                "offer_timeout_s", "spotlight", "suggested_pickup"}
+                "offer_timeout_s", "spotlight", "suggested_pickup", "guarantee",
+                "focus_ids", "driver_share"}
 QUOTE_KEYS = {"fare", "currency", "distance_km", "duration_min", "pickup_eta_min",
-              "traffic_factor", "pickup", "dropoff", "pickup_zone", "dropoff_zone"}
+              "traffic_factor", "pickup", "dropoff", "pickup_zone", "dropoff_zone",
+              "dropoff_outside_km", "driver_pay", "driver_share"}
 RIDE_KEYS = {"id", "status", "manual", "rider_name", "pickup", "dropoff", "requested_at",
              "assigned_at", "picked_at", "dropped_at", "fare", "currency", "distance_km",
-             "duration_min", "eta_min", "driver", "decision_id", "route"}
+             "duration_min", "eta_min", "driver", "decision_id", "route", "searching_among",
+             "dropoff_outside_km"}
 CARD_KEYS = {"id", "name", "car", "colour", "plate", "rating", "lat", "lon", "bearing",
              "group"}
 PERSONA_KEYS = {"id", "name", "persona", "group", "group_name", "online", "manual",
@@ -31,7 +34,8 @@ FLEET_KEYS = {"rate_avg", "rate_ft", "rate_pt"}
 RECENT_KEYS = {"t", "clock", "ride_id", "earn", "from", "to"}
 OFFER_KEYS = {"id", "ride_id", "driver_id", "decision_id", "pickup", "dropoff",
               "pickup_km", "pickup_min", "trip_km", "trip_min", "earn", "fare",
-              "traffic_factor", "expires_in_s", "trip_value", "deadhead_cost"}
+              "traffic_factor", "expires_in_s", "trip_value", "deadhead_cost",
+              "driver_share", "dispatch_value"}
 DECISION_KEYS = {"id", "t", "clock", "ride_id", "algorithm", "algorithm_name",
                  "chosen_driver_id", "chosen_name", "candidates", "counterfactual",
                  "explanation", "spotlight"}
@@ -39,11 +43,11 @@ COUNTER_KEYS = {"algorithm", "algorithm_name", "chosen_driver_id", "chosen_name"
                 "candidates"}
 CANDIDATE_KEYS = {"driver_id", "name", "group", "pickup_km", "pickup_min", "value",
                   "pay_penalty", "access_penalty", "future", "score", "hours_week",
-                  "rate", "busy_share", "chosen"}
+                  "rate", "pay_rate", "busy_share", "chosen"}
 METRICS_KEYS = {"rate_ratio", "rate_ft", "rate_pt", "rate_var", "rate_within",
                 "rate_between", "gini_rate", "util_var", "idle_now", "avg_wait_min",
                 "service_rate", "total_value", "served", "expired", "waiting", "online",
-                "busy", "scatter", "history"}
+                "busy", "scatter", "history", "pay_ratio", "pay_ft", "pay_pt"}
 EVENT_KEYS = {"kind", "ride_id", "driver_id", "decision_id", "manual", "t", "clock", "text"}
 EVENT_KINDS = {"requested", "assigned", "offer", "accepted", "declined", "picked_up",
                "completed", "expired", "cancelled"}
@@ -161,12 +165,13 @@ def test_warm_start_state_equals_the_replay(make, rt, algo):
             assert eng.node[v] == st["node"][v]
             want = "idle" if rt.scenario.drivers.online[v, s0 - 1] else "offline"
             assert statuses[v] == want
-    # display earnings = replay earnings of trips already dropped off
+    # display earnings = the driver share of the fares of trips already dropped off
     done = (res.assign_slot + res.assign_occupancy) * 300 <= eng.start_t
-    paid = np.bincount(res.assign_drv[done], weights=res.assign_utility[done],
-                       minlength=eng.n)
+    pays = np.array([eng._background_ride(int(i), float(s) * 300).pay
+                     for i, s in zip(res.assign_req[done], res.assign_slot[done])])
+    paid = np.bincount(res.assign_drv[done], weights=pays, minlength=eng.n)
     assert np.allclose(eng.earned, paid)
-    assert (eng.earned <= eng.cum_utility + 1e-9).all()
+    assert (eng.earned >= 0).all()
     m = eng.metrics()
     assert m["served"] == 0 and m["expired"] == 0        # counters cover the live session
     assert m["total_value"] == pytest.approx(float(res.cum_utility.sum()), abs=0.01)
@@ -332,14 +337,15 @@ def test_earned_at_drop_off_and_cum_utility_at_assignment(make, rt):
     trips0 = eng.n_trips.copy()
     eng.step(25.0)
     v = eng.ride(rid)["driver"]["id"]
-    gain = eng.cum_utility[v] - cum0[v]
-    assert gain > 0 and eng.n_trips[v] == trips0[v] + 1
+    gain = eng.cum_utility[v] - cum0[v]                # the rule's value, at assignment
+    assert gain != 0 and eng.n_trips[v] == trips0[v] + 1
     assert eng.earned[v] == earned0[v]
     _wait_for(eng, rid, "on_trip")
     assert eng.earned[v] == earned0[v]
-    _wait_for(eng, rid, "completed")
-    assert eng.earned[v] == pytest.approx(earned0[v] + gain)
-    assert eng.persona(v)["recent"][-1]["earn"] == pytest.approx(gain, abs=0.01)
+    r = _wait_for(eng, rid, "completed")
+    pay = eng.driver_share * r["fare"]                  # the driver's pay, at drop-off
+    assert eng.earned[v] == pytest.approx(earned0[v] + pay, abs=0.011)
+    assert eng.persona(v)["recent"][-1]["earn"] == pytest.approx(pay, abs=0.011)
 
 
 def test_cancel_a_ride(make, rt):
@@ -420,7 +426,7 @@ def test_manual_driver_gets_an_offer_and_accepts(make, rt):
     p = eng.accept_offer(offer["id"])
     assert p["status"] == "to_pickup" and p["offer"] is None and p["ride"]["id"] == rid
     assert eng.ride(rid)["status"] == "arriving"
-    assert eng.cum_utility[ramesh] == pytest.approx(cum + offer["earn"], abs=0.01)
+    assert eng.cum_utility[ramesh] == pytest.approx(cum + offer["dispatch_value"], abs=0.01)
     kinds = [e["kind"] for e in eng.drain_events() if e["ride_id"] == rid]
     assert kinds == ["requested", "offer", "accepted"]
     from fairfare.engine.live import EngineError
@@ -949,8 +955,8 @@ def test_spotlight_ride_is_served_even_when_no_score_is_positive(make, rt, monke
     r, dec = _decision_of(eng, rid)
     assert r["status"] in ("arriving", "offered")
     assert dec["chosen_driver_id"] in rt.persona_ids and dec["spotlight"] is True
-    assert "spotlight" in dec["explanation"].lower()
-    assert "FairFare would normally" in dec["explanation"]     # the brand keeps its capitals
+    assert "demo focus" in dec["explanation"].lower()
+    assert "FairFare would normally let the ride wait" in dec["explanation"]   # brand capitals
     cf = dec["counterfactual"]                     # the other rule names a demo driver too
     assert cf is not None and cf["chosen_driver_id"] in rt.persona_ids
 
@@ -988,7 +994,8 @@ def test_offer_shows_trip_value_minus_the_empty_drive(make, rt):
     eng, ramesh, rid = _manual_setup(make, rt)
     offer = eng.persona(ramesh)["offer"]
     assert {"trip_value", "deadhead_cost"} <= set(offer)
-    assert offer["earn"] == pytest.approx(offer["trip_value"] - offer["deadhead_cost"], abs=0.02)
+    assert offer["dispatch_value"] == pytest.approx(
+        offer["trip_value"] - offer["deadhead_cost"], abs=0.02)
     assert offer["trip_value"] > 0 and offer["deadhead_cost"] >= 0
 
 
@@ -1012,3 +1019,196 @@ def test_forced_spotlight_pick_prefers_a_paying_trip(make, rt, monkeypatch):
     ranked = sorted(dec["candidates"], key=lambda c: c["score"], reverse=True)
     paying = [c for c in ranked if c["value"] > 0]
     assert dec["chosen_driver_id"] == (paying or ranked)[0]["driver_id"]
+
+
+# ---------------------------------------------------------------- pay (user test 2)
+# "You earn -$0.61" was the thesis's dispatch score (trip value minus the empty
+# drive, both at the same per-km rate), not pay. Drivers are paid a share of the
+# rider's fare; the score stays the dispatcher's internal number.
+def test_offer_pay_is_the_driver_share_of_the_fare(make, rt):
+    eng, ramesh, rid = _manual_setup(make, rt)
+    offer = eng.persona(ramesh)["offer"]
+    share = eng.driver_share
+    assert 0 < share < 1
+    assert offer["earn"] == pytest.approx(share * offer["fare"], abs=0.011)
+    assert offer["earn"] > 0 and offer["driver_share"] == share
+    assert offer["dispatch_value"] == pytest.approx(
+        offer["trip_value"] - offer["deadhead_cost"], abs=0.02)
+
+
+def test_pay_is_credited_at_drop_off(make, rt):
+    eng = make()
+    eng.set_surge(0.0)
+    eng.step(5.0)
+    o = int(eng.node[_idle_driver(eng)])
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(25.0)
+    v = eng.ride(rid)["driver"]["id"]
+    before = eng.earned[v]
+    r = _wait_for(eng, rid, "completed")
+    pay = eng.driver_share * r["fare"]
+    assert eng.earned[v] == pytest.approx(before + pay, abs=0.011)
+    assert eng.persona(v)["recent"][-1]["earn"] == pytest.approx(pay, abs=0.011)
+    assert all(x["earn"] > 0 for x in eng.persona(v)["recent"])
+
+
+def test_warm_start_pay_is_never_negative_and_follows_the_fares(make, rt):
+    eng = make("ours")
+    assert (eng.earned >= 0).all() and eng.earned.sum() > 0
+    rides = eng.drivers()
+    assert all(d["pay_week"] >= 0 for d in rides)
+
+
+def test_metrics_report_pay_and_value_ratios(make):
+    eng = make("greedy_eff")
+    eng.step(3600.0)
+    m = eng.metrics()
+    for k in ("pay_ratio", "pay_ft", "pay_pt"):
+        assert k in m
+    if m["pay_ft"] is not None:
+        assert m["pay_ft"] > 0
+
+
+# ---------------------------------------------------------------- service guarantee
+def _refuse_everything(monkeypatch, eng):
+    """The rule takes 'no action' on every pairing (the research MDP's no-op)."""
+    monkeypatch.setattr(type(eng.policy), "assign",
+                        lambda self, ctx, *a, **kw: np.empty((0, 2), np.int64))
+
+
+def test_a_rider_ride_is_never_left_waiting_with_a_free_driver_in_reach(make, rt, monkeypatch):
+    eng = make("ours")
+    eng.set_surge(0.0)
+    eng.set_spotlight(False)
+    _refuse_everything(monkeypatch, eng)
+    eng.step(5.0)
+    o = int(eng.node[_idle_driver(eng)])
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(25.0)
+    r, dec = _decision_of(eng, rid)
+    assert r["status"] in ("arriving", "offered")
+    assert "never left waiting" in dec["explanation"]
+
+
+def test_a_background_ride_is_served_after_two_minutes(make, rt, monkeypatch):
+    eng = make("ours")
+    _refuse_everything(monkeypatch, eng)
+    eng.step(3 * 3600.0)                       # the tiny city gets a few rides an hour
+    served = [d for d in eng._decisions.values()]
+    assert served, "a waiting background ride should have been served"
+    for d in served:
+        ride = eng._find_ride(d["ride_id"])
+        waited = d["t"] - ride.requested_at
+        assert eng.guarantee_after_s - 1e-6 <= waited < eng.guarantee_after_s + 31.0
+        assert "minutes of waiting" in d["explanation"]
+
+
+def test_the_guarantee_can_be_switched_off(make, rt, monkeypatch):
+    eng = make("ours")
+    eng.set_surge(0.0)
+    eng.set_spotlight(False)
+    eng.set_guarantee(False)
+    assert eng.session()["guarantee"] is False
+    _refuse_everything(monkeypatch, eng)
+    eng.step(5.0)
+    o = int(eng.node[_idle_driver(eng)])
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(300.0)
+    assert eng.ride(rid)["status"] == "searching"
+
+
+def test_pickup_radius_grows_for_a_rider_ride_nobody_can_reach(make, rt):
+    eng = make("nearest")
+    eng.set_surge(0.0)
+    eng.set_spotlight(False)
+    v = _idle_driver(eng)
+    o = int(eng.node[v])
+    eng.max_pickup_km = 0.6 * float(rt.scenario.graph.intra[o])    # even the same zone is too far
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(35.0)
+    assert eng.ride(rid)["status"] == "searching"
+    eng.step(150.0)                                  # +50% a minute, up to 2x
+    assert eng.ride(rid)["status"] in ("arriving", "offered", "on_trip")
+
+
+# ---------------------------------------------------------------- demo focus
+def test_demo_focus_includes_any_driver_open_in_a_driver_tab(make, rt):
+    eng, ramesh = _spotlight_setup(make, rt)
+    for p in rt.persona_ids:
+        eng.set_online(p, False)
+    fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
+    v = fleet[0]
+    eng.set_manual(v, True)                           # someone opened /driver?id=v
+    assert v in eng.session()["focus_ids"]
+    o = int(eng.node[v])
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    ride = eng.ride(rid)
+    assert eng.names[v] in ride["searching_among"]
+    eng.step(25.0)
+    p = eng.persona(v)
+    assert p["status"] == "offered" and p["offer"]["ride_id"] == rid
+
+
+def test_searching_ride_says_who_it_is_offered_to(make, rt):
+    eng, ramesh = _spotlight_setup(make, rt)
+    o = int(eng.node[ramesh])
+    ride = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))
+    names = ride["searching_among"]
+    assert names and all(isinstance(x, str) for x in names)
+    eng.set_spotlight(False)
+    ride2 = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))
+    assert ride2["searching_among"] is None                   # everyone competes
+
+
+# ---------------------------------------------------------------- every driver
+DRIVER_SUMMARY_KEYS = {"id", "name", "group", "group_name", "status", "online", "manual",
+                       "persona", "zone", "hours_week", "pay_week", "pay_rate", "trips",
+                       "car", "rating"}
+
+
+def test_every_driver_can_be_listed_and_driven(make, rt):
+    eng = make()
+    rows = eng.drivers()
+    assert len(rows) == eng.n and [r["id"] for r in rows] == list(range(eng.n))
+    for r in rows:
+        assert set(r) == DRIVER_SUMMARY_KEYS
+    assert sum(r["persona"] for r in rows) == len(rt.persona_ids)
+    v = next(r["id"] for r in rows if not r["persona"])
+    assert set(_clean_json(eng.persona(v))) == PERSONA_KEYS
+
+
+# ---------------------------------------------------------------- suggestions
+def test_suggestions_are_the_busiest_destinations_from_here_at_this_hour(make, rt):
+    eng = make()
+    o = 0
+    out = eng.suggestions(*_place_point(rt, o), limit=3)
+    assert 1 <= len(out) <= 3
+    rates = [s["rides_per_hour"] for s in out]
+    assert rates == sorted(rates, reverse=True) and rates[0] > 0
+    for s in out:
+        assert {"name", "lat", "lon", "kind", "zone", "rides_per_hour"} <= set(s)
+
+
+def _place_point(rt, zone):
+    row = rt.bundle.nodes.iloc[zone]
+    return float(row.lat), float(row.lon)
+
+
+# ---------------------------------------------------------------- service area
+def test_drop_offs_a_little_outside_the_area_are_priced_to_the_point(make, rt):
+    from fairfare.engine import geometry as geo
+
+    eng = make()
+    o = int(eng.node[_idle_driver(eng)])
+    pk = _place_in(rt, o)
+    lat0, lon0 = _place_point(rt, o)
+    north = max(float(x) for x in rt.bundle.nodes.lat)
+    far = {"lat": north + 0.06, "lon": lon0, "name": "Outside town"}   # about 6 km out
+    q = eng.quote(pk, far)
+    z = eng.zones.zone_of(far["lat"], far["lon"])
+    inside_km = float(rt.scenario.graph.dist[o, z]) if z != o else 0.0
+    extra = geo.distance_km(eng.zones.centroid(z), (far["lat"], far["lon"]))
+    assert q["distance_km"] > inside_km + extra
+    assert q["dropoff_outside_km"] == pytest.approx(extra, abs=0.05)
+    with pytest.raises(Exception):
+        eng.request_ride({"lat": north + 3.0, "lon": lon0, "name": "Too far"}, pk)

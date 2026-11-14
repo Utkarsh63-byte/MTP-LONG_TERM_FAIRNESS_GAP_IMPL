@@ -269,7 +269,7 @@ def test_airport_trips_are_fast_off_peak_and_slower_at_peak(nodes):
 # ---------------------------------------------------------------- fares
 def test_fares_follow_the_indian_app_tariff(trips):
     t = BLR.TARIFF
-    assert t == {"base": 50, "per_km": 15, "per_min": 1, "min_fare": 100}
+    assert t == {"base": 50, "per_km": 15, "per_min": 1, "min_fare": 100, "driver_share": 0.80}
     fare = trips.fare.to_numpy()
     tip = trips.tip.to_numpy()
     meter = np.maximum(t["base"] + t["per_km"] * trips.km.to_numpy()
@@ -375,7 +375,8 @@ def test_small_bundle_builds_through_the_city_registry(tmp_path):
     assert meta["test_week"] == ["2024-02-26", "2024-03-04"]
     demo_day = pd.Timestamp(meta["test_week"][0]) + pd.Timedelta(days=4)
     assert demo_day.strftime("%A %d %B") == "Friday 01 March"
-    assert meta["tariff"] == {"base": 50, "per_km": 15, "per_min": 1, "min_fare": 100}
+    assert meta["tariff"] == {"base": 50, "per_km": 15, "per_min": 1, "min_fare": 100,
+                              "driver_share": 0.80}
     assert meta["config_overrides"] == {"utility.max_pickup_km": 7.0}
     assert meta["fare_per_km"] > 0 and meta["grid_rotation_deg"] == 0.0
     assert meta["fleet"] == {"n_drivers": 200, "source": "synthetic fleet"}

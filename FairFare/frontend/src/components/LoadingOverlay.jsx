@@ -10,7 +10,7 @@ export function LoadingOverlay({ session, theme = 'light', className = '' }) {
         <Spinner size={26} className="text-accent" />
         <div className="mt-3 text-[16px] font-bold tracking-tight">Warming up {session.city_name || 'the city'}</div>
         <p className={`mt-1 text-[13px] leading-snug ${dark ? 'text-white/60' : 'text-neutral-500'}`}>
-          Replaying the week so far with {session.algorithm_name || 'the chosen rule'}, so every driver starts with real history.
+          Replaying the week up to now with {session.algorithm_name || 'the chosen rule'}, so every driver starts with the trips, hours and pay they had so far.
         </p>
       </div>
     </div>

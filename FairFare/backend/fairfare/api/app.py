@@ -43,17 +43,18 @@ LOG = logging.getLogger("fairfare.api")
 # (1 trip in 54 h), and in synthetic Bengaluru evening jams keep part-timers behind
 # until late in the week (0.71 at the demo hour), so both are better second acts.
 DEFAULT_PREFERENCE = ("nyc", "chicago", "bengaluru")
-CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge", "spotlight")
+CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge", "spotlight",
+                   "guarantee")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 NO_CITY = ("No city bundle is built yet; build one with "
            "`python -m fairfare.cities build nyc` and restart the server.")
 SAFE_ID = re.compile(r"[A-Za-z0-9_\-]+")
 ROW_KEYS = ["algorithm", "name", "family", "total_value", "rate_ratio", "rate_between",
             "rate_var", "gini_rate", "util_var", "util_adj_var", "idle", "service_rate",
-            "served", "rate_ft", "rate_pt"]
+            "served", "rate_ft", "rate_pt", "pay_ratio", "pay_ft", "pay_pt", "pay_total"]
 _STR_KEYS = {"algorithm", "name", "family"}
 _INT_KEYS = {"served", "idle"}
-FRAME_KEYS = ("rate_ratio", "rate_between", "value", "served")
+FRAME_KEYS = ("rate_ratio", "rate_between", "value", "served", "pay_ratio")
 
 NOT_BUILT_PAGE = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{APP_NAME}</title>
@@ -407,7 +408,10 @@ class AppState:
                 "persona_ids": [base, base + 1, base + 2], "demo_start_t": t,
                 "n_drivers": base + 3, "dispatch_interval_s": LiveEngine.dispatch_interval_s,
                 "offer_timeout_s": LiveEngine.offer_timeout_s,
-                "spotlight": True, "suggested_pickup": None}
+                "spotlight": True, "suggested_pickup": None, "guarantee": True,
+                "focus_ids": [base, base + 1, base + 2],
+                "driver_share": float((m.get("tariff") or {}).get(
+                    "driver_share", LiveEngine.default_driver_share))}
 
     def session_payload(self) -> dict | None:
         if self.engine is None:
@@ -681,6 +685,8 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
             eng.set_surge(value)
         elif action == "spotlight":
             eng.set_spotlight(value)
+        elif action == "guarantee":
+            eng.set_guarantee(value)
         else:
             raise HTTPException(400, f"Unknown action '{action}'; use one of "
                                      f"{', '.join(CONTROL_ACTIONS)}.")
@@ -716,6 +722,20 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
         return ride
 
     # -- drivers --------------------------------------------------------
+    @app.get("/api/drivers")
+    async def all_drivers():
+        return (await state.ensure_engine()).drivers()
+
+    @app.get("/api/suggestions")
+    async def suggestions(lat: str, lon: str, limit: int = 4):
+        try:
+            la, lo = float(lat), float(lon)
+        except ValueError:
+            raise HTTPException(400, "lat and lon must be numbers.") from None
+        if not (math.isfinite(la) and math.isfinite(lo)):
+            raise HTTPException(400, "That is not a valid position.")
+        return (await state.ensure_engine()).suggestions(la, lo, max(1, min(int(limit), 8)))
+
     @app.get("/api/drivers/personas")
     async def personas():
         return (await state.ensure_engine()).personas()

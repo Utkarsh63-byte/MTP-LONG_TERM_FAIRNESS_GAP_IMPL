@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   fmtMoney, fmtMoneyCompact, fmtRate, fmtHours, fmtRatio, fmtPct, fmtKm, fmtMin,
   fmtNumber, fmtSig, initials, groupColor, groupName, ratioTone, splitClock,
-  fmtSigned, GROUPS, ACCENT,
+  fmtSigned, GROUPS, ACCENT, firstName, shortName, fmtKmLong,
 } from './format';
 
 describe('money', () => {
@@ -88,6 +88,23 @@ describe('hours, ratios and other numbers', () => {
 });
 
 describe('labels', () => {
+  test('first and short names, the way the server shortens them', () => {
+    expect(firstName('Ramesh Kumar')).toBe('Ramesh');
+    expect(firstName('Maria C.')).toBe('Maria');
+    expect(firstName('Driver 12')).toBe('Driver 12');
+    expect(firstName('Mohan')).toBe('Mohan');
+    expect(firstName('')).toBe('');
+    expect(shortName('Ramesh Kumar')).toBe('Ramesh K.');
+    expect(shortName('Maria C.')).toBe('Maria C.');
+    expect(shortName('Mohan')).toBe('Mohan');
+    expect(shortName('Driver 12')).toBe('Driver 12');
+  });
+  test('long distances drop the decimal from 100 km', () => {
+    expect(fmtKmLong(6.24)).toBe('6.2 km');
+    expect(fmtKmLong(28.4)).toBe('28.4 km');
+    expect(fmtKmLong(312.4)).toBe('312 km');
+    expect(fmtKmLong(null)).toBe('–');
+  });
   test('initials', () => {
     expect(initials('Ramesh Kumar')).toBe('RK');
     expect(initials('Carlos M.')).toBe('CM');

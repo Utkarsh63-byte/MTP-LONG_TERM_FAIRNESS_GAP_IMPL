@@ -1132,6 +1132,16 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
     _, win, btw = decompose_variance(o / h, w.group)
 
     return [
+        {"id": "pay_vs_value", "title": "Pay and value: two different numbers",
+         "text": ("In the thesis, and in this guide, a driver's earnings are the value of "
+                  "their trips: what a trip is worth minus the cost of the empty drive to the "
+                  "pickup, both at the same rate per km. That is a dispatch score; it can be "
+                  "negative for a short trip with a long pickup. The fairness rules balance "
+                  "this value per hour. In the live app drivers are paid a share of the "
+                  "rider's fare (75% in New York and Chicago, 80% in Bengaluru), which is "
+                  "always positive; the Driver tab shows that pay."),
+         "formula": ("value u = f * Geo(s, d) / c - f * Geo(g, s) * c   (the rules' score)\n"
+                     "pay     = driver share * fare                    (what drivers take home)")},
         {"id": "utility", "title": "Utility: what a trip is worth (Gap 1a)",
          "text": (f"Utility is what a trip is worth to the driver: the fare for the ride minus "
                   f"the cost of driving empty to the pickup. Kang et al. use a timeless "
@@ -1194,8 +1204,9 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
                   f"not carry over between fleets, horizons or units."),
          "formula": "omega_x = mean|u| / (2 * mean|x| * dx / n)   (dx = a typical trip's "
                     "change in x, n = drivers)"},
-        {"id": "value_table", "title": "The MOMAQL value table and TD learning",
-         "text": (f"The learned rules (Balance Ride-Pooling, Kang et al., FairFare) keep a table "
+        {"id": "value_table", "title": "The learned value table and TD learning (MOMAQL)",
+         "text": (f"MOMAQL (multi-objective multi-agent Q-learning, Kang et al.) is how the "
+                  f"learned rules look ahead. They (Balance Ride-Pooling, Kang et al., FairFare) keep a table "
                   f"V[time, place, fairness bucket] of how much it is worth for a driver to be "
                   f"at a place at a time: {V_shape[0]} time profiles x {V_shape[1]} places x "
                   f"{V_shape[2]} buckets in this toy. A pair's score adds gamma^k x V(after "

@@ -81,17 +81,18 @@ _declare("kang", "Old rule: Kang et al. 2024 (equal weekly totals)", "paper",
          "Learned values plus forecast demand; fair means equal weekly totals.",
          model="kang")
 _declare("ours", "FairFare (hours-aware fairness)", "yours",
-         "Fair means equal pay per hour, within and between groups, plus a fair share "
-         "of work; utility knows traffic.", gaps=("1a", "1b", "2"), model="ours")
+         "Fair means equal value per hour (trip worth minus the empty drive), within and "
+         "between groups, plus a fair share of work; trip worth knows traffic.",
+         gaps=("1a", "1b", "2"), model="ours")
 _declare("ours_hungarian", "FairFare + optimal matching", "new",
          "FairFare's scores, solved as one optimal matching per batch.",
          gaps=("1a", "1b", "2"), model="ours")
 _declare("nash_hours", "Hours-weighted Nash welfare", "new",
-         "Maximises the hours-weighted sum of log pay per hour: low earners per hour "
-         "gain the most.", gaps=("1b",))
-_declare("maxmin_rate", "Max-min pay per hour", "new",
+         "Maximises the hours-weighted sum of log value per hour: drivers with the "
+         "least value per hour gain the most.", gaps=("1b",))
+_declare("maxmin_rate", "Max-min value per hour", "new",
          "Among near-best drivers (within 25% of the best value) picks the lowest "
-         "pay per hour.", gaps=("1b",))
+         "value per hour.", gaps=("1b",))
 
 
 # --------------------------------------------------------------------------

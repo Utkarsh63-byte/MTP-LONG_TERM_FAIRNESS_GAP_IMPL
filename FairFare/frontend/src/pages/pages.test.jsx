@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { makeMock, renderApp } from '../test/render';
 import Home from './Home';
@@ -89,7 +89,7 @@ describe('Control room', () => {
   test('KPI tiles, controls and stories', async () => {
     const { backend } = renderApp(<Control />, { route: '/control' });
     pump(backend, 2);
-    expect(await screen.findByText(/pay per hour · pt \/ ft/i)).toBeInTheDocument();
+    expect(await screen.findByText('Per hour, part-time ÷ full-time')).toBeInTheDocument();
     expect(screen.getByText(/between-group variance/i)).toBeInTheDocument();
     expect(screen.getByText(/service rate/i)).toBeInTheDocument();
     expect(screen.getByText(/average wait/i)).toBeInTheDocument();
@@ -112,9 +112,19 @@ describe('Compare, Learn, Results', () => {
     renderApp(<Compare />, { route: '/compare' });
     expect(await screen.findByRole('heading', { level: 1, name: /compare/i })).toBeInTheDocument();
     const headline = await screen.findByTestId('compare-headline');
-    expect(headline).toHaveTextContent(/pay per hour, part-time \/ full-time/i);
+    expect(headline).toHaveTextContent(/value per hour, PT ÷ FT \(thesis measure\)/i);
     expect(headline).toHaveTextContent(/\d\.\d\d\s*→\s*\d\.\d\d/);
+    expect(screen.getByTestId('compare-pay')).toHaveTextContent(/^Take-home pay: \d\.\d\d → \d\.\d\d$/);
     expect(screen.getByRole('slider')).toBeInTheDocument();
+  });
+
+  test('Learn opened from the rider quote (/learn#algo-ours) scrolls to that rule', async () => {
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView');
+    renderApp(<Learn />, { route: '/learn#algo-ours' });
+    await screen.findByRole('heading', { level: 3, name: 'FairFare (hours-aware fairness)' });
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.contexts.at(-1).id).toBe('algo-ours');
+    spy.mockRestore();
   });
 
   test('Learn shows the situation, concepts and every algorithm', async () => {

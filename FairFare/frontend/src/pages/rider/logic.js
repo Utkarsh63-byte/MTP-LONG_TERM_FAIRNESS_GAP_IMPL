@@ -1,10 +1,11 @@
 // Pure Rider-tab rules, kept apart from the page so they are easy to test.
 
 import { haversineKm } from '../../api/geo';
-import { SPOTLIGHT_FALLBACK_S, TICK_DRIVER } from '../../api/contract';
-import { fmtKm } from '../../lib/format';
+import { TICK_DRIVER } from '../../api/contract';
+import { fmtKm, fmtKmLong, shortName } from '../../lib/format';
 
-export const SPOTLIGHT_WINDOW_S = SPOTLIGHT_FALLBACK_S;
+/** Rules that balance pay per hour between drivers (FairFare and its optimal-matching variant). */
+const HOURS_FAIR = new Set(['ours', 'ours_hungarian']);
 
 /**
  * The field a tap on the map sets: the drop-off by default, the pickup only
@@ -14,6 +15,34 @@ export function mapTapField(phase, field) {
   if (phase === 'search') return field === 'pickup' ? 'pickup' : 'dropoff';
   if (phase === 'home' || phase === 'quote') return 'dropoff';
   return null;
+}
+
+/**
+ * Whether a tapped spot (the /api/reverse answer) can be the pickup or the drop-off:
+ * {ok: true}, or {ok: false, text} with the reason. Pickups only inside the service
+ * area, drop-offs also outside it up to the server's limit (`can_dropoff`). An older
+ * server without these fields allows the area only.
+ */
+export function tapVerdict(r, field, cityName) {
+  if (!r) return { ok: true };
+  const city = cityName || 'the city';
+  const inArea = r.in_area !== false;
+  const km = Number.isFinite(r.outside_km) && r.outside_km > 0 ? fmtKmLong(r.outside_km) : null;
+  const can = (k) => (typeof r[k] === 'boolean' ? r[k] : inArea);
+  if (field === 'pickup') {
+    if (can('can_pickup')) return { ok: true };
+    return { ok: false, text: `Pickups only inside FairFare's ${city} area${km ? `: that spot is ${km} outside it` : ''}` };
+  }
+  if (can('can_dropoff')) return { ok: true };
+  return { ok: false, text: km ? `Too far: that spot is ${km} outside FairFare's ${city} area` : `That spot is outside FairFare's ${city} area` };
+}
+
+/** "about 23 rides an hour" for a Suggestion's rides_per_hour. */
+export function ridesPerHourText(x) {
+  if (!Number.isFinite(x)) return null;
+  const n = Math.round(x);
+  if (n < 1) return 'less than 1 ride an hour';
+  return `about ${n} ${n === 1 ? 'ride' : 'rides'} an hour`;
 }
 
 /** The Rider's default pickup: the session's suggested pickup, else the city's first place. */
@@ -51,7 +80,7 @@ export function demoDriversLine(list) {
   if (!list) return null;
   if (!list.length) return 'The demo drivers are offline';
   const nb = '\u00a0';
-  return `Demo drivers nearby: ${list.map((d) => `${d.name}${nb}${fmtKm(d.km).replace(' ', nb)}`).join(' · ')}`;
+  return `Demo drivers from your pickup (straight line): ${list.map((d) => `${d.name}${nb}${fmtKm(d.km).replace(' ', nb)}`).join(' · ')}`;
 }
 
 /** "Ramesh, Suresh and Mohan". */
@@ -60,9 +89,22 @@ export function joinNames(names) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** Searching with the spotlight on: who the ride is offered to, by how long it has waited. */
-export function offeringLine(names, waitedS) {
-  if (!names?.length) return null;
-  if (waitedS >= SPOTLIGHT_WINDOW_S) return 'Offering your ride to every driver nearby';
-  return `Offering your ride to ${joinNames(names)}`;
+/** The rule as riders read it: "FairFare" for the thesis rule, else the rule's full name. */
+export function ruleName(session) {
+  if (!session || session.algorithm === 'ours') return 'FairFare';
+  return session.algorithm_name || session.algorithm || 'FairFare';
+}
+
+/**
+ * What happens to a searching ride. `ride.searching_among` (from the server) names
+ * the demo-focus drivers who can reach it; null means every driver nearby competes.
+ */
+export function searchingLine(ride, session) {
+  const rule = ruleName(session);
+  const among = Array.isArray(ride?.searching_among) ? ride.searching_among.filter(Boolean) : [];
+  const focus = '(demo focus: the drivers you can watch)';
+  if (among.length === 1) return `${rule} is offering your ride to ${shortName(among[0])} first ${focus}`;
+  if (among.length > 1) return `${rule} is choosing between ${joinNames(among.map(shortName))} ${focus}`;
+  if (HOURS_FAIR.has(session?.algorithm ?? 'ours')) return `${rule} is choosing the driver nearby who keeps pay per hour fair`;
+  return `${rule} is choosing a driver nearby`;
 }

@@ -82,7 +82,7 @@ const TEXT = {
     paper: 'Kang et al. 2024',
   },
   ours: {
-    how: 'FairFare: fair means equal pay per hour, within each group and between full-time and part-time drivers, plus a penalty on unequal access to work. The utility knows the hour\'s traffic.',
+    how: 'FairFare: fair means equal value per hour (trip worth minus the empty drive), within each group and between full-time and part-time drivers, plus a penalty on unequal access to work. Trip worth knows the hour\'s traffic.',
     formula: 'score = U_c − ω_r·(λ_w·ΔVar_within(rate) + λ_b·ΔVar_between(rate)) − λ_u·ω_u·ΔVar(busy share) + γ^k·V(s′) − V(s)',
     strengths: ['Hours-aware fairness', 'Closes the part-time / full-time gap', 'Fair share of work'],
     weaknesses: ['Gives up a little total value', 'Needs a trained value table'],
@@ -123,7 +123,7 @@ const CONCEPTS = [
     formula: 'rate_j = earnings_j / hours online_j' },
   { id: 'access', title: 'Access: a fair share of work',
     text: 'Drivers also need trips at all. FairFare penalises an unequal busy share (time on trips over time online), so a driver idling for hours gets a better chance (Gap 2).',
-    formula: 'busy_j = busy slots_j / online slots_j' },
+    formula: 'busy_j = time on trips_j / time online_j' },
   { id: 'omega', title: 'Same units for every penalty (ω)',
     text: 'Value is in money, variances are in money squared. Each penalty is multiplied by an ω calibrated on an efficiency-only warm-up week, so a typical penalty is comparable to a typical trip value.',
     formula: 'score = U − λ·ω_r·ΔVar(rate) − λ_u·ω_u·ΔVar(busy) + future' },
@@ -237,7 +237,7 @@ export function learnPayload() {
     algorithms,
     td_demo: {
       title: 'One TD(0) update, five times',
-      text: 'A driver in zone s at 18:00 takes a trip worth ₹60 that lasts 3 slots and ends where the table says ₹120 is still to come. Each update moves V(s) 10% of the way to the target.',
+      text: 'A driver in zone s at 18:00 takes a trip worth ₹60 that lasts 3 five-minute slots (k = 3) and ends where the table says ₹120 is still to come. Each update moves V(s) 10% of the way to the target.',
       formula: "V(s) ← V(s) + α·(r + γ^k·V(s′) − V(s))",
       alpha, gamma, rows: tdRows,
     },

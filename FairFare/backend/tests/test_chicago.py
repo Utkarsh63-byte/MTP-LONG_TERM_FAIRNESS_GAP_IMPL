@@ -495,7 +495,8 @@ def test_synthetic_month_builds_a_valid_bundle(synthetic):
     assert m["train_week"] == ["2019-03-18", "2019-03-25"]
     assert m["test_week"] == ["2019-03-25", "2019-04-01"]
     assert m["epoch"] == "2019-03-01T00:00:00" and m["data_end"] == "2019-04-01"
-    assert m["tariff"] == {"base": 3.25, "per_km": 1.40, "per_min": 0.33, "min_fare": 5.0}
+    assert m["tariff"] == {"base": 3.25, "per_km": 1.40, "per_min": 0.33, "min_fare": 5.0,
+                           "driver_share": 0.75}
     assert m["config_overrides"] == {"utility.max_pickup_km": 8.0}
     assert m["grid_rotation_deg"] == 0.0 and m["fare_per_km"] > 0
     assert m["bbox"] == pytest.approx([-87.94, 41.64, -87.52, 42.02])

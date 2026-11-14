@@ -40,7 +40,8 @@
     "base": 50,
     "per_km": 15,
     "per_min": 1,
-    "min_fare": 100
+    "min_fare": 100,
+    "driver_share": 0.8
   },
   "config_overrides": {
     "utility.max_pickup_km": 7.0

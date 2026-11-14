@@ -29,7 +29,7 @@ COMPARE_KEYS = {"city", "currency", "a", "b", "a_name", "b_name", "hours", "fram
 RESULTS_KEYS = {"city", "currency", "created", "rows", "notes", "research_reference"}
 ROW_KEYS = {"algorithm", "name", "family", "total_value", "rate_ratio", "rate_between",
             "rate_var", "gini_rate", "util_var", "util_adj_var", "idle", "service_rate",
-            "served", "rate_ft", "rate_pt"}
+            "served", "rate_ft", "rate_pt", "pay_ratio", "pay_ft", "pay_pt", "pay_total"}
 
 
 # ---------------------------------------------------------------- fixtures
@@ -365,7 +365,7 @@ def test_compare_and_results_404_then_200(client, results):
     assert cmp_["a_name"] == "Old rule" and cmp_["hours"] == 168 and cmp_["currency"] == "$"
     assert len(cmp_["frames"]) == 169 and set(cmp_["frames"][5]) == {"h", "a", "b"}
     assert cmp_["frames"][5]["a"] == {"rate_ratio": 1.5, "rate_between": 0.5, "value": 50.0,
-                                      "served": 5}
+                                      "served": 5, "pay_ratio": None}
     assert cmp_["frames"][5]["b"]["rate_ratio"] == 1.0
     assert len(cmp_["scatter"]["a"]) == 29 and set(cmp_["summary"]) == {"a", "b"}
     assert client.get("/api/compare/tiny?a=kang&b=laf").status_code == 404
@@ -574,3 +574,35 @@ def test_reverse_endpoint_names_a_tapped_point(search_client):
     assert r.status_code == 200, r.text
     assert r.json()["name"] == "Blue Door Cafe" and r.json()["in_area"] is True
     assert c.get("/api/reverse", params={"city": "tiny", "lat": "x", "lon": 1}).status_code == 400
+
+
+# ---------------------------------------------------------------- user test 2
+def test_every_driver_can_be_listed_and_opened(fresh, app):
+    from test_live import DRIVER_SUMMARY_KEYS
+
+    r = fresh.get("/api/drivers")
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    assert len(rows) == _engine(app).n and set(rows[0]) == DRIVER_SUMMARY_KEYS
+    v = next(x["id"] for x in rows if not x["persona"])
+    p = fresh.get(f"/api/drivers/{v}").json()
+    assert p["id"] == v and set(p) == PERSONA_KEYS
+
+
+def test_suggestions_endpoint_uses_the_trip_data(fresh):
+    geo = fresh.get("/api/city/tiny/geo").json()
+    n = geo["nodes"][0]
+    r = fresh.get("/api/suggestions", params={"lat": n["lat"], "lon": n["lon"], "limit": 3})
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    assert 1 <= len(rows) <= 3 and all(x["rides_per_hour"] > 0 for x in rows)
+    assert fresh.get("/api/suggestions", params={"lat": "x", "lon": 1}).status_code == 400
+
+
+def test_guarantee_control_and_session_keys(fresh):
+    post = lambda v: fresh.post("/api/session/control",  # noqa: E731
+                                json={"action": "guarantee", "value": v})
+    assert post(False).json()["guarantee"] is False
+    s = post(True).json()
+    assert s["guarantee"] is True and set(s) == SESSION_KEYS
+    assert post("sometimes").status_code == 400

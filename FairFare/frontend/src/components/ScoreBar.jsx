@@ -1,10 +1,11 @@
 import { fmtNumber } from '../lib/format';
 
+// score = value - pay penalty - access penalty + future value (the names the decision sheet uses)
 export const PARTS = [
   { key: 'value', label: 'Value', color: '#0A0A0A', dark: '#E5E7EB' },
-  { key: 'pay', label: 'Pay fairness', color: '#E11D48', dark: '#FB7185' },
-  { key: 'access', label: 'Access', color: '#D97706', dark: '#FBBF24' },
-  { key: 'future', label: 'Future', color: '#0891B2', dark: '#22D3EE' },
+  { key: 'pay', label: 'Pay penalty', color: '#E11D48', dark: '#FB7185' },
+  { key: 'access', label: 'Access penalty', color: '#D97706', dark: '#FBBF24' },
+  { key: 'future', label: 'Future value', color: '#0891B2', dark: '#22D3EE' },
 ];
 
 /** Signed contributions of one candidate: value - pay - access + future. */
@@ -49,7 +50,7 @@ export function ScoreBar({ value, pay, access, future, scale, theme = 'light', h
     return { ...p, v, x, w };
   });
   const dark = theme === 'dark';
-  const label = `value ${fmtNumber(value, 1)}, pay penalty ${fmtNumber(pay, 1)}, access penalty ${fmtNumber(access, 1)}, future ${fmtNumber(future, 1)}, score ${fmtNumber(value - pay - access + future, 1)}`;
+  const label = `value ${fmtNumber(value, 1)}, pay penalty ${fmtNumber(pay, 1)}, access penalty ${fmtNumber(access, 1)}, future value ${fmtNumber(future, 1)}, score ${fmtNumber(value - pay - access + future, 1)}`;
   return (
     <div
       data-testid="score-bar"

@@ -31,11 +31,11 @@ export function StoryOverlay({ story, currency, onClose }) {
           <X size={18} />
         </button>
       </div>
-      <p className="mt-2 text-[14px] leading-relaxed text-white/75">{story.text}</p>
-      {story.drivers?.length > 0 && <div className="mt-3"><StoryDriversTable drivers={story.drivers} currency={currency} /></div>}
+      <p data-testid="story-text" className="mt-2 text-[14px] leading-relaxed text-white/75">{story.text}</p>
+      {story.drivers?.length > 0 && <div data-testid="story-drivers" className="mt-3"><StoryDriversTable drivers={story.drivers} currency={currency} /></div>}
       <div className="mt-4 grid gap-3 md:grid-cols-2">
-        {story.decisions?.kang && <Column title="Old rule · equal weekly totals" tone="#94A3B8" decision={story.decisions.kang} currency={currency} />}
-        {story.decisions?.ours && <Column title="FairFare · equal pay per hour" tone="#10B981" decision={story.decisions.ours} currency={currency} />}
+        {story.decisions?.kang && <Column title="Old rule · equal weekly totals of value" tone="#94A3B8" decision={story.decisions.kang} currency={currency} />}
+        {story.decisions?.ours && <Column title="FairFare · equal value per hour" tone="#10B981" decision={story.decisions.ours} currency={currency} />}
       </div>
     </div>
   );

@@ -87,7 +87,8 @@ ZONES_MAX_BYTES = 600_000
 # Set by the spec, not measured: the map's opening zoom, the official 2019
 # Chicago taxi meter rates and the pickup radius the dispatcher may use.
 ZOOM = 10.6
-TARIFF = {"base": 3.25, "per_km": 1.40, "per_min": 0.33, "min_fare": 5.0}
+# drivers keep 75% of the fare (a typical ride-app commission of 25%)
+TARIFF = {"base": 3.25, "per_km": 1.40, "per_min": 0.33, "min_fare": 5.0, "driver_share": 0.75}
 CONFIG_OVERRIDES = {"utility.max_pickup_km": 8.0}
 FLEET_SOURCE = "real taxi schedules inferred from Taxi ID (Chicago Taxi Trips 2019)"
 

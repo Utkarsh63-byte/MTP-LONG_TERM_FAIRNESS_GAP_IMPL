@@ -47,6 +47,20 @@ Agent specs: [docs/specs/](docs/specs/). How to run: [README.md](README.md).
 - [x] Three-tab walk-through on the real backend (`scripts/e2e_check.py`), screenshots
       (`scripts/screenshots.mjs` -> `docs/screenshots/`)
 
+## User test 2 - fixes (tests first) - done
+- [x] Negative "You earn": it was the thesis's dispatch score. Drivers are now paid
+      `driver_share` x fare (75% New York and Chicago, 80% Bengaluru), always positive; the
+      score stays in "Why this driver?" as value. Offline results add take-home pay ratios
+- [x] Rides never accepted: service guarantee (rider-tab rides never left waiting next to a
+      free driver; background rides after 2 min; pickup radius grows for unreachable rides)
+- [x] Driver tab can drive any of the 203 drivers (`/api/drivers`, picker sheet); any driver
+      open in a Driver tab joins the demo focus
+- [x] Search: OpenStreetMap inside the city box and wider, exact names first; drop-offs up to
+      30 km outside the area; pickups inside only; every result says which it allows
+- [x] Suggestions computed from the trip data (`/api/suggestions`), no hardcoded lists
+- [x] Copy audit: "pay" only for take-home money, "value" for the rules' score; vague and
+      internal wording removed (frontend 288 tests, backend 279 tests)
+
 ## Phase 4 - finish
 - [x] Full test run: backend 260 passed (2 network tests skipped), frontend 181 passed
 - [x] One-command start (`scripts/run.sh`), README with a 5-minute demo script

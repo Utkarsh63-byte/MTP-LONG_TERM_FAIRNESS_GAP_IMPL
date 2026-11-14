@@ -215,7 +215,8 @@ DURATION_EXTRA_MIN = 1.0
 # --------------------------------------------------------------------------
 # fares
 # --------------------------------------------------------------------------
-TARIFF = {"base": 50, "per_km": 15, "per_min": 1, "min_fare": 100}
+# drivers keep 80% of the fare (Indian ride apps typically take about 20%)
+TARIFF = {"base": 50, "per_km": 15, "per_min": 1, "min_fare": 100, "driver_share": 0.80}
 SURGE_STEPS = np.array([1.0, 1.1, 1.2, 1.3, 1.4])
 TIP_SHARE = 0.03
 TIP_AMOUNTS = np.array([20.0, 30.0, 40.0, 50.0])

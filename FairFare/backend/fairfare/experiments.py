@@ -31,7 +31,8 @@ from .bundle import load_bundle, load_bundle_from_path
 
 ROW_KEYS = ["algorithm", "name", "family", "total_value", "rate_ratio", "rate_between",
             "rate_var", "gini_rate", "util_var", "util_adj_var", "idle", "service_rate",
-            "served", "rate_ft", "rate_pt"]
+            "served", "rate_ft", "rate_pt", "pay_ratio", "pay_ft", "pay_pt", "pay_total"]
+DEFAULT_DRIVER_SHARE = 0.75
 SCATTER_EVERY_H = 6
 MIN_GROUP_FOR_RATIO = 3      # drivers (with enough hours) per group before a PT/FT ratio
 REFERENCE_COLUMNS = ["method", "total_utility", "rate_group_ratio", "rate_var_between",
@@ -44,15 +45,46 @@ def _f(x):
     return x if math.isfinite(x) else None
 
 
-def result_row(algo_id: str, m) -> dict:
+def assignment_pay(res, rt) -> np.ndarray:
+    """What each assigned trip pays its driver: the driver share of the city
+    tariff's fare (zone-to-zone road km, travel minutes at that hour)."""
+    sc = rt.scenario
+    t = rt.meta.get("tariff") or {}
+    share = float(t.get("driver_share", DEFAULT_DRIVER_SHARE))
+    o = sc.requests.o[res.assign_req].astype(int)
+    d = sc.requests.d[res.assign_req].astype(int)
+    p = sc.timeline.profile[res.assign_slot].astype(int)
+    km = np.where(o == d, sc.graph.intra[o], sc.graph.dist[o, d]).astype(float)
+    minutes = rt.world_utility.tt.tau[o, d, p].astype(float)
+    fare = np.maximum(float(t.get("min_fare", 0.0)),
+                      float(t.get("base", 0.0)) + float(t.get("per_km", 0.0)) * km
+                      + float(t.get("per_min", 0.0)) * minutes)
+    return share * fare
+
+
+def pay_stats(pay_per_driver, hours, group, min_hours: float) -> tuple:
+    """(PT/FT ratio of mean pay per hour, FT mean, PT mean)."""
+    ratio, _ = rate_stats(pay_per_driver, hours, group, min_hours)
+    ok = hours >= min_hours
+    rho = np.where(ok, pay_per_driver / np.maximum(hours, 1e-9), np.nan)
+    ft = np.nanmean(rho[(group == 0) & ok]) if ((group == 0) & ok).any() else math.nan
+    pt = np.nanmean(rho[(group == 1) & ok]) if ((group == 1) & ok).any() else math.nan
+    return ratio, _f(ft), _f(pt)
+
+
+def result_row(algo_id: str, m, pay=None) -> dict:
     spec = registry.get_spec(algo_id)
-    return {"algorithm": algo_id, "name": spec.name, "family": spec.family,
-            "total_value": _f(m.total_utility), "rate_ratio": _f(m.rate_group_ratio),
-            "rate_between": _f(m.rate_var_between), "rate_var": _f(m.rate_var),
-            "gini_rate": _f(m.gini_rate), "util_var": _f(m.util_var),
-            "util_adj_var": _f(m.util_adj_var), "idle": int(m.n_idle_drivers),
-            "service_rate": _f(m.service_rate), "served": int(m.n_assigned),
-            "rate_ft": _f(m.rate_full_time), "rate_pt": _f(m.rate_part_time)}
+    row = {"algorithm": algo_id, "name": spec.name, "family": spec.family,
+           "total_value": _f(m.total_utility), "rate_ratio": _f(m.rate_group_ratio),
+           "rate_between": _f(m.rate_var_between), "rate_var": _f(m.rate_var),
+           "gini_rate": _f(m.gini_rate), "util_var": _f(m.util_var),
+           "util_adj_var": _f(m.util_adj_var), "idle": int(m.n_idle_drivers),
+           "service_rate": _f(m.service_rate), "served": int(m.n_assigned),
+           "rate_ft": _f(m.rate_full_time), "rate_pt": _f(m.rate_part_time),
+           "pay_ratio": None, "pay_ft": None, "pay_pt": None, "pay_total": None}
+    if pay is not None:
+        row.update(pay)
+    return row
 
 
 def rate_stats(cum, hours, group, min_hours: float) -> tuple:
@@ -73,17 +105,27 @@ def rate_stats(cum, hours, group, min_hours: float) -> tuple:
     return _f(ratio), _f(between)
 
 
-def week_frames(res, drivers, cfg) -> tuple[list, list]:
-    """Hour-by-hour curves and a driver scatter every 6 hours from a replay."""
+def week_frames(res, drivers, cfg, pay=None) -> tuple[list, list]:
+    """Hour-by-hour curves and a driver scatter every 6 hours from a replay.
+
+    `pay` (per assignment, optional) adds the take-home pay ratio per hour.
+    """
     slot_h = drivers.slot_hours
     group = np.asarray(drivers.group)
+    slots_per_hour = int(round(1.0 / slot_h))
     frames, scatter = [], []
     for snap in res.meta["hourly"]:
         hours = np.asarray(snap["online_so_far"], float) * slot_h
         cum = np.asarray(snap["cum_utility"], float)
         ratio, between = rate_stats(cum, hours, group, cfg.fairness.min_hours_for_rate)
-        frames.append({"h": int(snap["h"]), "rate_ratio": ratio, "rate_between": between,
-                       "value": _f(cum.sum()), "served": int(snap["served"])})
+        frame = {"h": int(snap["h"]), "rate_ratio": ratio, "rate_between": between,
+                 "value": _f(cum.sum()), "served": int(snap["served"])}
+        if pay is not None:
+            upto = res.assign_slot < int(snap["h"]) * slots_per_hour
+            paid = np.bincount(res.assign_drv[upto], weights=pay[upto], minlength=len(group))
+            frame["pay_ratio"] = rate_stats(paid, hours, group,
+                                            cfg.fairness.min_hours_for_rate)[0]
+        frames.append(frame)
         if snap["h"] % SCATTER_EVERY_H == 0:
             scatter.append([[round(float(h), 3), round(float(c), 3), int(g)]
                             for h, c, g in zip(hours, cum, group)])
@@ -136,8 +178,13 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
         res = run_replay(sc, pol, rt.dispatch_utility, method=algo, record_hours=True)
         m = compute(res, sc.drivers, cfg)
         seconds[algo] = round(time.perf_counter() - t0, 2)
-        row = result_row(algo, m)
-        frames, scatter = week_frames(res, sc.drivers, cfg)
+        pay = assignment_pay(res, rt)
+        per_driver = np.bincount(res.assign_drv, weights=pay, minlength=sc.drivers.n)
+        pr, pft, ppt = pay_stats(per_driver, np.asarray(res.online_hours, float),
+                                 np.asarray(res.group), cfg.fairness.min_hours_for_rate)
+        row = result_row(algo, m, {"pay_ratio": pr, "pay_ft": pft, "pay_pt": ppt,
+                                   "pay_total": _f(pay.sum())})
+        frames, scatter = week_frames(res, sc.drivers, cfg, pay=pay)
         (out / f"frames_{algo}.json").write_text(json.dumps(
             {"algorithm": algo, "name": row["name"], "hours": len(frames), "frames": frames,
              "scatter": scatter, "row": row}, separators=(",", ":")))
@@ -166,8 +213,12 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
         f"Full test week {tl.dates[0]} to {tl.dates[-1]}: {sc.drivers.n} drivers, "
         f"{sc.requests.n:,} requests (sample rate {sc.requests.sample_rate:.4f}, offered "
         f"load {sc.offered_load:.2f}).",
-        f"Money units: drivers earn {meta.get('currency', '$')}"
-        f"{float(meta['fare_per_km']):.2f} per loaded km, minus the empty drive to the pickup.",
+        f"Value (what the rules balance, the thesis measure): {meta.get('currency', '$')}"
+        f"{float(meta['fare_per_km']):.2f} per loaded km, less in heavy traffic, minus the "
+        f"empty drive to the pickup at the same rate.",
+        f"Pay (what drivers take home): "
+        f"{100 * float((meta.get('tariff') or {}).get('driver_share', DEFAULT_DRIVER_SHARE)):.0f}"
+        f"% of the fare from the city tariff.",
         "The dispatcher decides on travel tables built only from trips before the test "
         "week; what really happens uses tables built from every trip.",
         "Pay per hour counts drivers with at least "

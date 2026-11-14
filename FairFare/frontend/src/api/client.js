@@ -36,6 +36,9 @@ export function makeApi(request) {
     ride: (id) => request('GET', `/api/rides/${enc(id)}`),
     cancelRide: (id) => request('POST', `/api/rides/${enc(id)}/cancel`),
     personas: () => request('GET', '/api/drivers/personas'),
+    drivers: () => request('GET', '/api/drivers'), // every driver, briefly (the Driver tab's picker)
+    // the busiest destinations from a point's zone at this weekday and hour (trip data)
+    suggestions: (lat, lon, limit) => request('GET', `/api/suggestions${qs({ lat, lon, limit })}`),
     driver: (id) => request('GET', `/api/drivers/${enc(id)}`),
     setOnline: (id, online) => request('POST', `/api/drivers/${enc(id)}/online`, { online: Boolean(online) }),
     acceptOffer: (id) => request('POST', `/api/offers/${enc(id)}/accept`),

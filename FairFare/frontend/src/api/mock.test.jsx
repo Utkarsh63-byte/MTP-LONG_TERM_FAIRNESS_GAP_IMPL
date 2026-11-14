@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeEach } from 'vitest';
 import { createMockBackend } from './mock';
 import { MAX_PICKUP_KM } from './mockEngine';
-import { lPath, pathLengthKm } from './geo';
+import { haversineKm, lPath, pathLengthKm } from './geo';
 import {
   SHAPES, LATLON_REQUIRED, LATLON_OPTIONAL, RIDE_STATUSES, PERSONA_STATUSES, EVENT_KINDS,
   STORIES, TICK_DRIVER_STATUS, TICK_RIDE_STATUS,
@@ -142,6 +142,26 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     await expect(backend.ride(987654)).rejects.toMatchObject({ status: 404 });
   });
 
+  test('the service area: pickups inside, drop-offs up to 30 km outside, priced to the point', async () => {
+    const { backend } = ctx;
+    const geo = await backend.cityGeo((await backend.session()).city);
+    const p = geo.places[0];
+    const inside = await backend.quote(p, geo.places[5]);
+    expect(inside.dropoff_outside_km).toBe(0);
+    expect(inside.driver_share).toBe(0.8);
+    expect(inside.driver_pay).toBeCloseTo(0.8 * inside.fare, 2);
+    const north = { lat: 13.1, lon: 77.596, name: 'Yelahanka' };
+    const q = await backend.quote(p, north);
+    expect(q.dropoff_outside_km).toBeGreaterThan(1.5);
+    expect(q.distance_km).toBeGreaterThan(q.dropoff_outside_km);
+    const ride = await backend.requestRide(p, north);
+    expect(ride.dropoff_outside_km).toBeCloseTo(q.dropoff_outside_km, 6);
+    await expect(backend.quote(north, p)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^Pickups must be inside FairFare's Bengaluru area; this point is \d+ km outside it\.$/) });
+    await expect(backend.requestRide(north, p)).rejects.toMatchObject({ status: 400 });
+    const mysuru = { lat: 12.3052, lon: 76.6552, name: 'Mysore Palace' };
+    await expect(backend.quote(p, mysuru)).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/^That drop-off is \d+ km outside FairFare's Bengaluru area; drop-offs can be at most 30 km outside it\.$/) });
+  });
+
   test('a pickup and a drop-off under 50 m apart are refused (CONTRACTS 6.2 rule 10)', async () => {
     const { backend } = ctx;
     const geo = await backend.cityGeo((await backend.session()).city);
@@ -174,6 +194,51 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     await expect(backend.driver(99999)).rejects.toMatchObject({ status: 404 });
   });
 
+  test('every driver, briefly, for the Driver tab picker (GET /api/drivers)', async () => {
+    const { backend } = ctx;
+    const s = await backend.session();
+    const rows = await backend.drivers();
+    expect(rows).toHaveLength(s.n_drivers);
+    expect(rows.map((r) => r.id)).toEqual([...Array(s.n_drivers).keys()]);
+    for (const r of rows) {
+      expectShape(r, 'DriverSummary');
+      expect(PERSONA_STATUSES).toContain(r.status);
+      expect(r.online).toBe(r.status !== 'offline');
+      expect(['full-time', 'part-time', 'in-between']).toContain(r.group_name);
+      expect(r.pay_week).toBeGreaterThan(0);
+      expect(Math.abs(r.pay_rate / (r.pay_week / r.hours_week) - 1)).toBeLessThan(0.005); // hours are rounded
+      expect(typeof r.zone).toBe('string');
+    }
+    expect(rows.filter((r) => r.persona).map((r) => r.id)).toEqual(s.persona_ids);
+    expect(rows.every((r) => !r.manual)).toBe(true);
+    const conn = backend.connect('driver', 5); // a Driver tab opened for driver 5
+    await flush();
+    expect((await backend.drivers())[5].manual).toBe(true);
+    conn.close();
+    expect((await backend.drivers())[5].manual).toBe(false);
+  });
+
+  test('popular destinations from a point at this hour (GET /api/suggestions)', async () => {
+    const { backend } = ctx;
+    const s = await backend.session();
+    const at = s.suggested_pickup;
+    const rows = await backend.suggestions(at.lat, at.lon, 3);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThanOrEqual(3);
+    for (const r of rows) {
+      expectShape(r, 'Suggestion');
+      expect(r.rides_per_hour).toBeGreaterThan(0);
+      expect(haversineKm(r, at)).toBeGreaterThan(0.3); // not where the rider already is
+    }
+    for (let i = 1; i < rows.length; i += 1) expect(rows[i].rides_per_hour).toBeLessThanOrEqual(rows[i - 1].rides_per_hour);
+    expect(new Set(rows.map((r) => r.name)).size).toBe(rows.length);
+    expect(await backend.suggestions(at.lat, at.lon, 8)).toHaveLength(8);
+    await expect(backend.suggestions('x', at.lon)).rejects.toMatchObject({ status: 400 });
+    // no background demand, no trip data: nothing is popular
+    const quiet = make({ backgroundDrivers: 0, backgroundDemand: false }).backend;
+    expect(await quiet.suggestions(at.lat, at.lon, 3)).toEqual([]);
+  });
+
   test('compare: 168 hours of frames and a scatter every 6 h', async () => {
     const { backend } = ctx;
     const s = await backend.session();
@@ -196,6 +261,12 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     expectShape(c.summary.a, 'ResultRow');
     expectShape(c.summary.b, 'ResultRow');
     expect(c.summary.a.rate_ratio).toBeGreaterThan(c.summary.b.rate_ratio);
+    // take-home pay per hour, PT / FT, next to the value ratio
+    expect(c.summary.a.pay_ratio).toBeGreaterThan(c.summary.b.pay_ratio);
+    expect(c.summary.b.pay_ratio).toBeCloseTo(c.summary.b.pay_pt / c.summary.b.pay_ft, 3);
+    expect(c.summary.a.pay_total).toBeGreaterThan(0);
+    expect(c.frames[167].b.pay_ratio).toBeCloseTo(c.summary.b.pay_ratio, 3);
+    expect(c.frames[0].a.pay_ratio).toBeNull();
     await expect(backend.compare(s.city, 'kang', 'zzz')).rejects.toMatchObject({ status: 404 });
   });
 
@@ -299,6 +370,23 @@ describe('mock backend: place search and reverse geocoding (CONTRACTS 7 Search)'
     expect(out[0]).toMatchObject({ source: 'osm', zone: null, node_id: null });
   });
 
+  test('where a result can be used: pickups inside, drop-offs up to 30 km outside (CONTRACTS 6.2 rule 14)', async () => {
+    const { backend } = make();
+    const forum = (await backend.search('forum')).results.find((r) => r.name === 'Forum Mall');
+    expect(forum).toMatchObject({ in_area: true, outside_km: 0, can_pickup: true, can_dropoff: true });
+    const airport = (await backend.search('kempegowda')).results.find((r) => /Kempegowda/.test(r.name));
+    expect(airport).toMatchObject({ in_area: false, can_pickup: false, can_dropoff: true });
+    expect(airport.outside_km).toBeGreaterThan(1.5);
+    expect(airport.outside_km).toBeLessThanOrEqual(30);
+    const mysore = (await backend.search('mysore')).results.find((r) => r.name === 'Mysore Palace');
+    expect(mysore).toMatchObject({ in_area: false, can_pickup: false, can_dropoff: false });
+    expect(mysore.outside_km).toBeGreaterThan(30);
+    // the server ranks: exact names first, then inside the area, then drop-offs, then too far
+    const ranked = (await backend.search('palace')).results;
+    const rank = (r) => (r.in_area ? 0 : r.can_dropoff ? 1 : 2);
+    for (let i = 1; i < ranked.length; i += 1) expect(rank(ranked[i])).toBeGreaterThanOrEqual(rank(ranked[i - 1]));
+  });
+
   test('offline map search answers with city places only', async () => {
     const { backend, server } = make();
     server.searchOnline = false;
@@ -360,6 +448,9 @@ describe('mock backend: ride status flow', () => {
     for (const c of dec.candidates) {
       expectShape(c, 'Candidate');
       expect(c.score).toBeCloseTo(c.value - c.pay_penalty - c.access_penalty + c.future, 9);
+      // rate = value per hour (what the rule balances), pay_rate = take-home pay per hour
+      expect(c.pay_rate).toBeGreaterThan(0);
+      expect(c.pay_rate).not.toBeCloseTo(c.rate, 0);
     }
     expect(dec.candidates.filter((c) => c.chosen)).toHaveLength(1);
     expectShape(dec.counterfactual, 'Counterfactual');
@@ -425,6 +516,10 @@ describe('mock backend: manual drivers and offers', () => {
     expect(me.offer.ride_id).toBe(ride.id);
     expect(me.offer.expires_in_s).toBeGreaterThan(14);
     expect(me.offer.expires_in_s).toBeLessThanOrEqual(15);
+    // CONTRACTS 6.2 rule 11: earn is the pay (driver share x fare), dispatch_value the rule's score
+    expect(me.offer.driver_share).toBe(0.8);
+    expect(me.offer.earn).toBeCloseTo(me.offer.driver_share * me.offer.fare, 2);
+    expect(me.offer.dispatch_value).toBeCloseTo(me.offer.trip_value - me.offer.deadhead_cost, 1);
     expect((await backend.ride(ride.id)).status).toBe('offered');
     // still waiting after more simulated time (offers use real seconds)
     ctx.engine.step(120);
@@ -452,6 +547,36 @@ describe('mock backend: manual drivers and offers', () => {
     engine.step(120);
     expect((await backend.driver(ramesh)).offer).toBeNull();
     expect(engine.drainEvents().map((e) => e.kind)).toContain('declined');
+  });
+
+  test('pay is credited at drop-off: the driver share of the fare, whatever the dispatch value', async () => {
+    const ctx = await personasOnly();
+    const { conn, ramesh, ride } = await offerFor(ctx);
+    const { backend, engine } = ctx;
+    const before = await backend.driver(ramesh);
+    const { offer } = before;
+    await backend.acceptOffer(offer.id);
+    const done = stepUntil(engine, ride.id, (r) => r.status === 'completed');
+    expect(done.status).toBe('completed');
+    const after = await backend.driver(ramesh);
+    expect(after.recent[0]).toMatchObject({ ride_id: ride.id, earn: offer.earn });
+    expect(after.recent[0].earn).toBeCloseTo(0.8 * done.fare, 2);
+    expect(after.week.earnings).toBeCloseTo(before.week.earnings + offer.earn, 1);
+    expect(after.today.earnings).toBeCloseTo(before.today.earnings + offer.earn, 1);
+    const completed = engine.drainEvents().find((e) => e.kind === 'completed' && e.ride_id === ride.id);
+    expect(completed.text).toContain(`earned ₹${Math.round(offer.earn)}`);
+    conn.close();
+  });
+
+  test('every driver starts the demo with a positive pay this week', async () => {
+    const { backend } = make();
+    const s = await backend.session();
+    for (const id of [0, 7, 31, ...s.persona_ids]) {
+      const p = await backend.driver(id);
+      expect(p.week.earnings).toBeGreaterThan(0);
+      expect(p.week.rate).toBeGreaterThan(0);
+      expect(p.today.earnings).toBeGreaterThanOrEqual(0);
+    }
   });
 
   test('an offer times out after 15 real seconds', async () => {
@@ -579,7 +704,106 @@ describe('mock backend: spotlight (CONTRACTS 6.2 rule 9)', () => {
     expect(s.persona_ids).toContain(r.driver.id);
     const dec = await backend.decision(r.decision_id);
     expect(dec.spotlight).toBe(true);
-    expect(dec.explanation).toMatch(/^Spotlight mode:/);
+    expect(dec.explanation).toMatch(/^Every score was at or below zero, so FairFare would normally let the ride wait; it goes to the best-ranked of the drivers you are watching \(demo focus\)\. /);
+  });
+});
+
+describe('mock backend: demo focus (CONTRACTS 6.2 rule 13)', () => {
+  const placeNamed = (geo, name) => {
+    const p = geo.places.find((x) => x.name === name);
+    return { lat: p.lat, lon: p.lon, name: p.name };
+  };
+
+  test('the focus drivers are the demo drivers plus any driver open in a Driver tab', async () => {
+    const { backend } = make();
+    const s = await backend.session();
+    expect(s.focus_ids).toEqual(s.persona_ids);
+    const tab = backend.connect('driver', 7);
+    await flush();
+    expect((await backend.session()).focus_ids).toEqual([7, ...s.persona_ids].sort((a, b) => a - b));
+    tab.close();
+    expect((await backend.session()).focus_ids).toEqual(s.persona_ids);
+  });
+
+  test('a searching rider-tab ride names the focus drivers who can reach it, for the first minute', async () => {
+    const { backend, engine } = make();
+    const s = await backend.session();
+    const geo = await backend.cityGeo(s.city);
+    // every demo driver busy: the ride is held for them, and the server says who they are
+    for (let k = 0; k < 3; k += 1) await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Cubbon Park'));
+    engine.step(31);
+    const ride = await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Forum Mall'));
+    const names = (await backend.personas()).map((p) => p.name);
+    expect(ride.searching_among).toEqual(names);
+    engine.step(30);
+    expect(engine.ride(ride.id).searching_among).toEqual(names);
+    engine.step(31);
+    expect(engine.ride(ride.id).searching_among).toBeNull(); // after a minute every driver competes
+    await backend.control('spotlight', false);
+    const other = await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Forum Mall'));
+    expect(other.searching_among).toBeNull();
+  });
+
+  test('a fleet driver open in a Driver tab gets a rider-tab ride first', async () => {
+    const { backend, engine } = make();
+    const s = await backend.session();
+    for (const id of s.persona_ids) await backend.setOnline(id, false); // the demo drivers cannot take it
+    const v = (await backend.drivers()).find((d) => !d.persona && d.status === 'idle');
+    const me = await backend.driver(v.id);
+    const tab = backend.connect('driver', v.id);
+    await flush();
+    const geo = await backend.cityGeo(s.city);
+    const ride = await backend.requestRide({ lat: me.lat, lon: me.lon, name: v.zone }, placeNamed(geo, 'Lalbagh'));
+    expect(ride.searching_among).toEqual([v.name]);
+    engine.step(31);
+    const p = await backend.driver(v.id);
+    expect(p.offer?.ride_id).toBe(ride.id);
+    expect((await backend.decision(p.offer.decision_id)).spotlight).toBe(true);
+    tab.close();
+  });
+});
+
+describe('mock backend: the service guarantee (CONTRACTS 6.2 rule 12)', () => {
+  const placeNamed = (geo, name) => {
+    const p = geo.places.find((x) => x.name === name);
+    return { lat: p.lat, lon: p.lon, name: p.name };
+  };
+
+  test('on by default; a rider-tab ride no trip pays for still goes to the best-ranked driver at once', async () => {
+    const { backend, engine } = make();
+    const s = await backend.session();
+    expect(s.guarantee).toBe(true);
+    await backend.control('spotlight', false);
+    const geo = await backend.cityGeo(s.city);
+    const ride = await backend.requestRide(placeNamed(geo, 'Vidhana Soudha'), placeNamed(geo, 'Cubbon Park'));
+    engine.step(31);
+    const r = engine.ride(ride.id);
+    expect(r.status).toBe('arriving');
+    const dec = await backend.decision(r.decision_id);
+    if (/^Every score/.test(dec.explanation)) {
+      expect(dec.explanation).toMatch(/a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one\. /);
+    }
+  });
+
+  test('nobody in reach: the pickup radius grows 50% a minute, up to twice the usual', async () => {
+    const { backend, engine, geo } = await personasOnly();
+    // Jayanagar is beyond the usual pickup reach of all three demo drivers
+    const z = geo.nodes.find((n) => n.name === 'Jayanagar');
+    const ride = await backend.requestRide({ lat: z.lat, lon: z.lon, name: 'Jayanagar' }, placeNamed(geo, 'Lalbagh'));
+    engine.step(31);
+    expect(engine.ride(ride.id).status).toBe('searching');
+    const r = stepUntil(engine, ride.id, (x) => x.status !== 'searching', 240, 10);
+    expect(r.status).toBe('arriving');
+    expect(r.assigned_at - r.requested_at).toBeGreaterThanOrEqual(60);
+    const dec = await backend.decision(r.decision_id);
+    expect(dec.candidates.find((c) => c.chosen).pickup_km).toBeGreaterThan(MAX_PICKUP_KM);
+  });
+
+  test('switched off, a ride no trip pays for may wait', async () => {
+    const { backend } = make();
+    const off = await backend.control('guarantee', false);
+    expect(off.guarantee).toBe(false);
+    await expect(backend.control('guarantee', 'sometimes')).rejects.toMatchObject({ status: 400 });
   });
 });
 
@@ -613,6 +837,11 @@ describe('mock backend: WebSocket-like messages', () => {
     expect(withMetrics.length).toBe(1);
     const m = withMetrics[0].metrics;
     expectShape(m, 'Metrics');
+    // take-home pay per hour by group (rate_* = value per hour, what the rules balance)
+    expect(m.pay_ft).toBeGreaterThan(0);
+    expect(m.pay_pt).toBeGreaterThan(0);
+    expect(m.pay_ratio).toBeCloseTo(m.pay_pt / m.pay_ft, 2);
+    expect(m.pay_ratio).not.toBeCloseTo(m.rate_ratio, 2);
     expect(m.scatter[0]).toHaveLength(4);
     expect(m.history[0]).toHaveLength(4);
     expect(m.online).toBeGreaterThan(0);

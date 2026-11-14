@@ -11,15 +11,15 @@ import { Avatar } from './Avatar';
 const cand = (o) => ({
   driver_id: 1, name: 'Ramesh Kumar', group: 0, pickup_km: 1.9, pickup_min: 6.2,
   value: 40.3, pay_penalty: -7.5, access_penalty: 0.6, future: 2.1, score: 49.3,
-  hours_week: 56, rate: 78, busy_share: 0.64, chosen: false, ...o,
+  hours_week: 56, rate: 78, pay_rate: 131, busy_share: 0.64, chosen: false, ...o,
 });
 const decision = {
   id: 12, t: 410430, clock: 'Fri 18:00', ride_id: 1001, algorithm: 'ours',
   algorithm_name: 'FairFare (hours-aware fairness)', chosen_driver_id: 1, chosen_name: 'Ramesh Kumar',
   candidates: [
     cand({ chosen: true }),
-    cand({ driver_id: 2, name: 'Suresh Gowda', group: 1, pickup_km: 1.2, rate: 142, hours_week: 10, value: 61.1, pay_penalty: 32.8, access_penalty: 1.5, future: 0, score: 26.8 }),
-    cand({ driver_id: 3, name: 'Mohan Rao', group: 1, pickup_km: 3.5, rate: 52, hours_week: 12, value: 1.3, pay_penalty: -1.1, access_penalty: -0.2, future: 0, score: 2.6 }),
+    cand({ driver_id: 2, name: 'Suresh Gowda', group: 1, pickup_km: 1.2, rate: 142, pay_rate: 176, hours_week: 10, value: 61.1, pay_penalty: 32.8, access_penalty: 1.5, future: 0, score: 26.8 }),
+    cand({ driver_id: 3, name: 'Mohan Rao', group: 1, pickup_km: 3.5, rate: 52, pay_rate: 96, hours_week: 12, value: 1.3, pay_penalty: -1.1, access_penalty: -0.2, future: 0, score: 2.6 }),
   ],
   counterfactual: {
     algorithm: 'kang', algorithm_name: 'Old rule: Kang et al. 2024 (equal weekly totals)',
@@ -37,11 +37,38 @@ describe('DecisionView', () => {
     expect(within(table).getByText('Mohan Rao')).toBeInTheDocument();
     expect(screen.getByText(decision.explanation)).toBeInTheDocument();
     expect(screen.getByText(/The old rule would have chosen/)).toHaveTextContent('Suresh Gowda');
-    expect(within(table).getByText('₹78/h')).toBeInTheDocument();
-    expect(within(table).getByText('56.0 h')).toBeInTheDocument();
     const chosenRow = within(table).getByText('Ramesh Kumar').closest('tr');
     expect(chosenRow).toHaveAttribute('data-chosen', 'true');
     expect(screen.getAllByTestId('score-bar')).toHaveLength(3);
+  });
+
+  test('columns: pickup, value per hour, pay per hour, hours and the score', () => {
+    render(<DecisionView decision={decision} currency="₹" />);
+    const table = screen.getByRole('table');
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Pickup', 'Value/h', 'Pay/h', 'Hours', 'Score']);
+    const numbers = within(table).getAllByTestId('candidate-numbers');
+    expect(numbers).toHaveLength(3);
+    expect(within(numbers[0]).getAllByRole('cell').map((c) => c.textContent)).toEqual(['1.9 km', '₹78/h', '₹131/h', '56.0 h', '49.3']);
+    expect(within(numbers[1]).getAllByRole('cell').map((c) => c.textContent)).toEqual(['1.2 km', '₹142/h', '₹176/h', '10.0 h', '26.8']);
+    expect(numbers[0]).toHaveAttribute('data-chosen', 'true');
+    expect(numbers[1]).toHaveAttribute('data-chosen', 'false');
+  });
+
+  test('under the title, one line says what the score and the value are', () => {
+    render(<DecisionView decision={decision} currency="₹" />);
+    expect(screen.getByText(
+      "Score = value − pay penalty − access penalty + future value. Value is the trip's worth minus the empty drive to the pickup; it is a dispatch score, not the driver's pay.",
+    )).toBeInTheDocument();
+    expect(screen.getAllByText(/^(Value|Pay penalty|Access penalty|Future value)$/).map((x) => x.textContent))
+      .toEqual(['Value', 'Pay penalty', 'Access penalty', 'Future value']);
+  });
+
+  test('an older server without pay per hour shows a dash, never "undefined"', () => {
+    const old = { ...decision, candidates: decision.candidates.map(({ pay_rate, ...c }) => c) };
+    render(<DecisionView decision={old} currency="₹" />);
+    const numbers = screen.getAllByTestId('candidate-numbers');
+    expect(within(numbers[0]).getAllByRole('cell')[2]).toHaveTextContent('–');
+    expect(document.body.textContent).not.toMatch(/undefined|NaN/);
   });
 
   test('says when the old rule agrees', () => {
@@ -64,16 +91,17 @@ describe('DecisionView', () => {
     expect(screen.getByText(/No other driver was in reach/)).toBeInTheDocument();
   });
 
-  test('a spotlight decision has a badge and says only the demo drivers competed', () => {
+  test('a demo-focus decision has a badge and says who competed', () => {
     render(<DecisionView decision={{ ...decision, spotlight: true }} currency="₹" />);
-    expect(screen.getByText('Spotlight')).toBeInTheDocument();
-    expect(screen.getByText('Only the three demo drivers competed for this ride')).toBeInTheDocument();
+    expect(screen.getByText('Demo focus')).toBeInTheDocument();
+    expect(screen.getByText('Only the demo drivers and drivers open in a Driver tab competed for this ride')).toBeInTheDocument();
+    expect(screen.queryByText(/spotlight/i)).not.toBeInTheDocument();
   });
 
   test('an ordinary decision has neither', () => {
     render(<DecisionView decision={{ ...decision, spotlight: false }} currency="₹" />);
-    expect(screen.queryByText('Spotlight')).not.toBeInTheDocument();
-    expect(screen.queryByText(/only the three demo drivers/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Demo focus')).not.toBeInTheDocument();
+    expect(screen.queryByText(/competed for this ride/i)).not.toBeInTheDocument();
   });
 });
 
@@ -82,7 +110,7 @@ describe('small components', () => {
     render(<ScoreBar value={40} pay={-7.5} access={0.6} future={2} scale={60} />);
     const bar = screen.getByTestId('score-bar');
     expect(bar.querySelectorAll('[data-part]').length).toBe(4);
-    expect(bar).toHaveAttribute('aria-label', expect.stringContaining('value 40.0'));
+    expect(bar).toHaveAttribute('aria-label', 'value 40.0, pay penalty -7.5, access penalty 0.6, future value 2.0, score 48.9');
   });
 
   test('phone frame wraps its screen', () => {

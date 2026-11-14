@@ -94,6 +94,12 @@ export function fmtKm(km) {
   return `${km.toFixed(1)} km`;
 }
 
+/** Distances that can be large (beyond the service area): "6.2 km", "312 km". */
+export function fmtKmLong(km) {
+  if (!ok(km)) return DASH;
+  return Math.abs(km) >= 100 ? `${Math.round(km)} km` : fmtKm(km);
+}
+
 export function fmtMin(min) {
   if (!ok(min)) return DASH;
   if (min < 1) return '<1 min';
@@ -125,8 +131,19 @@ export function initials(name) {
   return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('');
 }
 
+/** "Ramesh Kumar" -> "Ramesh", "Maria C." -> "Maria"; "Driver 12" stays whole (as the server does). */
 export function firstName(name) {
-  return (name || '').split(' ')[0] || name || '';
+  const parts = String(name || '').trim().split(/\s+/);
+  if (parts.length >= 2 && /^\p{L}+$/u.test(parts[1].replace(/\.$/, ''))) return parts[0];
+  return String(name || '').trim();
+}
+
+/** "Ramesh Kumar" -> "Ramesh K."; names that are already short stay as they are (as the server does). */
+export function shortName(name) {
+  const parts = String(name || '').trim().split(/\s+/);
+  const last = parts[parts.length - 1] ?? '';
+  if (parts.length >= 2 && /^\p{L}+$/u.test(last) && last.length > 2) return `${parts.slice(0, -1).join(' ')} ${last[0]}.`;
+  return String(name || '').trim();
 }
 
 /** PT/FT pay-per-hour ratio: 1.00 is fair. */

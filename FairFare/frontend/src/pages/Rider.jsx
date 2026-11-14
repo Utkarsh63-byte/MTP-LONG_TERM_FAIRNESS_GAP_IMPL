@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Menu } from 'lucide-react';
-import { useAsync, useBackend, useCityGeo, useLive, useLiveState, useSession, useStoreApi } from '../api/backend';
+import { useAsync, useBackend, useCityGeo, useHref, useLive, useLiveState, useSession, useStoreApi } from '../api/backend';
 import { RIDE_DONE } from '../api/contract';
 import { CityMap } from '../map/CityMap';
 import { PhoneFrame } from '../components/PhoneFrame';
@@ -18,7 +18,7 @@ import { PlaceSearch } from './rider/PlaceSearch';
 import {
   ArrivingSheet, DoneSheet, EndedSheet, HomeSheet, OnTripSheet, PinSheet, QuoteSheet, SearchingSheet,
 } from './rider/RiderSheets';
-import { defaultPickup, demoDriversLine, demoDriversNearby, mapTapField, offeringLine } from './rider/logic';
+import { defaultPickup, demoDriversLine, demoDriversNearby, mapTapField, tapVerdict } from './rider/logic';
 
 const RIDER = 'Asha';
 const ll = (p) => (p ? [p.lon, p.lat] : null);
@@ -27,6 +27,7 @@ const round6 = (x) => Math.round(x * 1e6) / 1e6;
 export default function Rider() {
   const backend = useBackend();
   const store = useStoreApi();
+  const href = useHref();
   useLive('rider');
   const { session, error: sessionError, retry } = useSession();
   const geo = useCityGeo(session?.city);
@@ -118,9 +119,10 @@ export default function Rider() {
     try {
       const r = await backend.reverse(point.lat, point.lon, session?.city);
       if (id !== tapSeq.current) return;
-      if (r?.in_area === false) {
+      const verdict = tapVerdict(r, target, session?.city_name); // the same rules as the search rows
+      if (!verdict.ok) {
         setTapPin(null);
-        setNotice({ text: `That spot is outside FairFare's ${session?.city_name ?? 'service'} area`, k: id });
+        setNotice({ text: verdict.text, k: id });
         return;
       }
       place = { ...point, name: r?.name || 'Pinned location' };
@@ -232,9 +234,16 @@ export default function Rider() {
     return { pins, preview, fit };
   }, [phase, pickup, dropoff, status, ride, tapPin, pinMode, field]);
 
+  // popular destinations from the pickup at this weekday and hour (the server's trip data);
+  // asked again when the pickup or the simulated hour changes, hidden when there are none
+  const hourKey = (session?.clock ?? '').replace(/:\d{2}$/, '');
+  const popular = useAsync(
+    () => (pickup && session?.city ? backend.suggestions(pickup.lat, pickup.lon, 3) : Promise.resolve([])),
+    [backend, session?.city, pickup?.lat, pickup?.lon, hourKey],
+  );
   const suggestions = useMemo(
-    () => (geo.data?.places ?? []).filter((p) => p.name !== pickup?.name).slice(1, 4),
-    [geo.data, pickup],
+    () => (Array.isArray(popular.data) ? popular.data : []).filter((p) => p.name !== pickup?.name),
+    [popular.data, pickup],
   );
 
   // spotlight lines, read from the live ticks (strings, so ticks re-render only when they change)
@@ -243,15 +252,7 @@ export default function Rider() {
     [spotlightOn, phase, personaNames, pickup],
   );
   const demoLine = useLiveState(selDemoLine);
-  const waitingRide = status === 'searching' ? ride : null;
-  const selOffering = useCallback((s) => {
-    if (!spotlightOn || !waitingRide) return null;
-    const near = demoDriversNearby(s.tick?.drivers, personaNames, waitingRide.pickup);
-    const names = near?.length ? near.map((d) => d.name) : personaNames.map(([, n]) => n);
-    const waited = (s.session?.t ?? waitingRide.requested_at) - (waitingRide.requested_at ?? 0);
-    return offeringLine(names, waited);
-  }, [spotlightOn, waitingRide, personaNames]);
-  const offering = useLiveState(selOffering);
+  const learnHref = href('/learn');
 
   let sheet;
   if (sessionError && !session) {
@@ -266,12 +267,13 @@ export default function Rider() {
         pickup={pickup} dropoff={dropoff} quote={quote.data} loading={quote.loading} error={quote.error}
         onRetry={() => loadQuote(pickup, dropoff)} onRequest={request} requesting={requesting} requestError={requestError}
         onEdit={() => { setField('dropoff'); setPhase('search'); }} currency={currency} clock={session?.clock}
+        cityName={session?.city_name} algorithm={session?.algorithm} algorithmName={session?.algorithm_name} learnHref={learnHref}
       />
     );
   } else if (phase === 'search' && pinMode) {
     sheet = <PinSheet field={field} cityName={session?.city_name} onBack={() => setPinMode(false)} />;
   } else if (phase === 'ride' && ride) {
-    if (status === 'searching' || status === 'offered') sheet = <SearchingSheet ride={ride} onCancel={cancel} currency={currency} offering={offering} />;
+    if (status === 'searching' || status === 'offered') sheet = <SearchingSheet ride={ride} onCancel={cancel} currency={currency} session={session} />;
     else if (status === 'arriving') sheet = <ArrivingSheet ride={ride} onWhy={() => setWhyOpen(true)} onCancel={cancel} />;
     else if (status === 'on_trip') sheet = <OnTripSheet ride={ride} clock={session?.clock} onWhy={() => setWhyOpen(true)} />;
     else if (status === 'completed') sheet = <DoneSheet ride={ride} rating={rating} onRate={setRating} onDone={finish} currency={currency} />;

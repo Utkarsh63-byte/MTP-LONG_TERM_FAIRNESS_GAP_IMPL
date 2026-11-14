@@ -52,6 +52,17 @@ function ratioAt(algo, h) {
 }
 const betweenOf = (ratio) => 0.247 * (BASE * (ratio - 1)) ** 2 + 0.4;
 
+const BASE_PAY = 150; // ₹/h, full-time take-home pay per hour
+const WEEK_PAY = 2_050_000; // ₹ of take-home pay for the whole fleet in a week
+
+/** Take-home pay per hour, PT / FT, after h hours (null in the first hours, like the value ratio). */
+function payAt(algo, h) {
+  if (h < 3) return null;
+  const p = PROFILE[algo];
+  const ph = (hashString(`${algo}:pay`) % 628) / 100;
+  return p.pay + (1.08 - p.pay) * Math.exp(-h / 26) + 0.03 * Math.sin(h / 5.3 + ph) * Math.exp(-h / 60);
+}
+
 function resultRow(algo) {
   const p = PROFILE[algo];
   const a = ALGO_BY_ID[algo];
@@ -59,6 +70,8 @@ function resultRow(algo) {
   const between = betweenOf(ratio);
   const within = 160 * p.within;
   const rateFt = BASE * (0.97 + 0.06 * (p.value - 0.95));
+  const pay = payAt(algo, HOURS);
+  const payFt = BASE_PAY * (0.98 + 0.05 * (p.value - 0.95));
   return {
     algorithm: algo, name: a.name, family: a.family,
     total_value: round(WEEK_VALUE * p.value, 2),
@@ -73,6 +86,10 @@ function resultRow(algo) {
     served: Math.round(WEEK_SERVED * (p.service / 0.95)),
     rate_ft: round(rateFt, 2),
     rate_pt: round(rateFt * ratio, 2),
+    pay_ratio: round(pay, 4),
+    pay_ft: round(payFt, 2),
+    pay_pt: round(payFt * pay, 2),
+    pay_total: round(WEEK_PAY * (p.service / 0.95), 2),
   };
 }
 
@@ -81,12 +98,14 @@ export function weekReplay(algo) {
   const frames = [];
   for (let h = 1; h <= HOURS; h += 1) { // one frame at the end of each hour, as the server writes them
     const ratio = ratioAt(algo, h);
+    const pay = payAt(algo, h);
     frames.push({
       h,
       rate_ratio: ratio == null ? null : round(ratio, 4),
       rate_between: ratio == null ? null : round(betweenOf(ratio), 3),
       value: round(WEEK_VALUE * p.value * CUM[h], 2),
       served: Math.round(WEEK_SERVED * (p.service / 0.95) * CUM[h]),
+      pay_ratio: pay == null ? null : round(pay, 4),
     });
   }
   const scatter = [];
@@ -110,11 +129,10 @@ export function comparePayload(a, b) {
     city: MOCK_CITY_META.id,
     currency: MOCK_CITY_META.currency,
     a, b, a_name: A.name, b_name: B.name, hours: HOURS,
-    frames: A.frames.map((f, i) => ({
-      h: f.h,
-      a: { rate_ratio: f.rate_ratio, rate_between: f.rate_between, value: f.value, served: f.served },
-      b: { rate_ratio: B.frames[i].rate_ratio, rate_between: B.frames[i].rate_between, value: B.frames[i].value, served: B.frames[i].served },
-    })),
+    frames: A.frames.map((f, i) => {
+      const part = ({ rate_ratio, rate_between, value, served, pay_ratio }) => ({ rate_ratio, rate_between, value, served, pay_ratio });
+      return { h: f.h, a: part(f), b: part(B.frames[i]) };
+    }),
     scatter: { a: A.scatter, b: B.scatter },
     summary: { a: A.row, b: B.row },
   };
@@ -128,7 +146,9 @@ export function resultsPayload() {
     rows: ALGORITHMS.map((a) => resultRow(a.id)),
     notes: [
       'Demo mode: these rows come from a simulated week in your browser, not from the offline experiments.',
-      'Pay per hour counts only drivers with at least 2 hours online, as in the research metrics.',
+      'Value (what the rules balance, the thesis measure): what a trip is worth minus the empty drive to the pickup.',
+      `Pay (what drivers take home): ${Math.round(MOCK_CITY_META.tariff.driver_share * 100)}% of the fare.`,
+      'Per-hour figures count only drivers with at least 2 hours online, as in the thesis metrics.',
       'Start the FairFare server to see the real results for New York, Chicago and Bengaluru.',
     ],
     research_reference: null,

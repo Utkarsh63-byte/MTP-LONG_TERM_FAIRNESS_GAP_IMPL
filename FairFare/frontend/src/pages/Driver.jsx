@@ -10,30 +10,14 @@ import { LoadingOverlay } from '../components/LoadingOverlay';
 import { ErrorBox } from '../components/ErrorBox';
 import { Skeleton } from '../components/Skeleton';
 import { useSize } from '../lib/useSize';
-import { fmtMoney, fmtRate, firstName, groupColor } from '../lib/format';
+import { fmtMoney, fmtRate, firstName } from '../lib/format';
 import { DecisionLoader } from '../components/DecisionSheet';
 import { PausedBanner } from '../components/PausedBanner';
 import { GoButton, IdleSheet, OfferCard, OfflineSheet, TripSheet, WeekSheet } from './driver/DriverPanels';
+import { DriverPicker, DriverTabs } from './driver/DriverPicker';
 import { ridesGoneElsewhere } from './driver/elsewhere';
 
 const ELSEWHERE_MS = 9000;
-
-function PersonaTabs({ personas, current, onPick }) {
-  return (
-    <div role="tablist" aria-label="Drive as" className="pointer-events-auto flex rounded-full bg-white/95 p-1 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.35)] ring-1 ring-black/5 backdrop-blur">
-      {personas.map((p) => {
-        const on = p.id === current;
-        return (
-          <button key={p.id} type="button" role="tab" aria-selected={on} onClick={() => onPick(p.id)}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-colors ${on ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:text-neutral-950'}`}>
-            <span className="h-2 w-2 rounded-full" style={{ background: groupColor(p.group) }} />
-            {firstName(p.name)}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function Driver() {
   const backend = useBackend();
@@ -145,6 +129,13 @@ export default function Driver() {
   }, [me, head]);
 
   const [weekOpen, setWeekOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const drive = (did) => {
+    setParams({ ...Object.fromEntries(params), id: String(did) }, { replace: true });
+    setWeekOpen(false);
+    setPickerOpen(false);
+  };
+  const closePicker = useCallback(() => setPickerOpen(false), []);
   const [sheetRef, sheetSize] = useSize({ box: 'border' });
   const padding = useMemo(() => ({ top: 150, bottom: Math.round((sheetSize.height || 260) + 30), left: 40, right: 40 }), [sheetSize.height]);
 
@@ -208,22 +199,23 @@ export default function Driver() {
       {/* top: persona switcher and earnings */}
       <div className="ff-safe-top pointer-events-none absolute inset-x-0 top-0 z-20 space-y-2.5 px-4">
         {list.length > 0 ? (
-          <PersonaTabs personas={list} current={id} onPick={(pid) => { setParams({ ...Object.fromEntries(params), id: String(pid) }, { replace: true }); setWeekOpen(false); }} />
+          <DriverTabs personas={list} currentId={id} current={me} open={pickerOpen} onPick={drive} onOpenAll={() => setPickerOpen(true)} />
         ) : (
-          <Skeleton className="h-10 w-full" rounded="rounded-full" />
+          <Skeleton className="h-[38px] w-full" rounded="rounded-full" />
         )}
-        <div className="flex items-center justify-between">
-          <DemoPill />
+        {/* three columns: the pay pill stays centred whether or not the demo pill is shown */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="justify-self-start"><DemoPill /></div>
           {me && (
             <button type="button" onClick={() => setWeekOpen(true)}
-              className="pointer-events-auto mx-auto flex flex-col items-center rounded-[20px] bg-neutral-950 px-5 py-2 text-white shadow-[0_12px_30px_-10px_rgba(0,0,0,0.55)] transition active:scale-95">
+              className="pointer-events-auto flex flex-col items-center rounded-[20px] bg-neutral-950 px-5 py-2 text-white shadow-[0_12px_30px_-10px_rgba(0,0,0,0.55)] transition active:scale-95">
               <span className="text-[20px] font-bold leading-tight tracking-tight tabular">{fmtMoney(me.today.earnings, currency)}</span>
-              <span className="text-[11px] font-medium text-white/60 tabular">today · {fmtRate(me.week.rate, currency)} this week</span>
+              <span className="text-[11px] font-medium text-white/60 tabular">pay today · {fmtRate(me.week.rate, currency)} this week</span>
             </button>
           )}
           {me && (
             <button type="button" aria-label="My week" onClick={() => setWeekOpen(true)}
-              className="pointer-events-auto grid h-11 w-11 place-items-center rounded-full bg-white shadow-[0_6px_20px_-6px_rgba(0,0,0,0.35)]">
+              className="pointer-events-auto grid h-11 w-11 place-items-center justify-self-end rounded-full bg-white shadow-[0_6px_20px_-6px_rgba(0,0,0,0.35)]">
               <CalendarDays size={19} />
             </button>
           )}
@@ -240,8 +232,9 @@ export default function Driver() {
                 <div className="text-[14px] font-semibold">Trip complete</div>
                 <div className="truncate text-[12.5px] text-white/60">{toast.from} → {toast.to}</div>
               </div>
-              <div className={`text-[18px] font-bold tabular ${toast.earn < 0 ? 'text-rose-400' : 'text-accent'}`}>
-                {toast.earn >= 0 ? '+' : ''}{fmtMoney(toast.earn, currency)}
+              <div className="text-right">
+                <div className="text-[18px] font-bold leading-tight text-accent tabular">+{fmtMoney(toast.earn, currency)}</div>
+                <div className="text-[11px] font-medium text-white/55">pay</div>
               </div>
             </div>
           </div>
@@ -294,6 +287,16 @@ export default function Driver() {
       <Overlay open={whyId != null} onClose={() => setWhyId(null)} label="Decision: why this driver">
         {whyId != null && <DecisionLoader id={whyId} currency={currency} onClose={() => setWhyId(null)} />}
       </Overlay>
+
+      {pickerOpen && (
+        <DriverPicker
+          currentId={id}
+          personaIds={session?.persona_ids?.length ? session.persona_ids : list.map((p) => p.id)}
+          currency={currency}
+          onSelect={drive}
+          onClose={closePicker}
+        />
+      )}
 
       <LoadingOverlay session={session} />
     </PhoneFrame>

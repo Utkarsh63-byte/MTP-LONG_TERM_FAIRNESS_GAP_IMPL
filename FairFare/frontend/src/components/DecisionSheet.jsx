@@ -14,6 +14,9 @@ function counterfactualText(decision) {
   return { who, same, name: cf.chosen_name };
 }
 
+export const SCORE_LINE = 'Score = value − pay penalty − access penalty + future value. Value is the trip\'s worth minus the empty drive '
+  + 'to the pickup; it is a dispatch score, not the driver\'s pay.';
+
 /** Why a driver was chosen: the explanation, the other rule's choice and the candidates. */
 export function DecisionView({ decision, currency = '$', theme = 'light', compact = false, maxRows }) {
   const dark = theme === 'dark';
@@ -24,6 +27,7 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
   const muted = dark ? 'text-white/55' : 'text-neutral-500';
   return (
     <div className={dark ? 'text-white' : 'text-neutral-900'}>
+      {!compact && <p className={`-mt-2 mb-3 text-[12px] leading-snug ${muted}`}>{SCORE_LINE}</p>}
       {!compact && (
         <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${dark ? 'bg-white/[0.07] text-white/80' : 'bg-neutral-100 text-neutral-700'}`}>
@@ -33,7 +37,7 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
           {decision.spotlight && (
             <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${dark ? 'bg-accent/15 text-emerald-300' : 'bg-accent-50 text-emerald-800 ring-1 ring-emerald-100'}`}>
               <UsersRound size={12} strokeWidth={2.4} className="shrink-0" />
-              <span>Spotlight</span>
+              <span>Demo focus</span>
             </span>
           )}
           <span className={`text-[11px] tabular ${muted}`}>{decision.clock} · ride #{decision.ride_id}</span>
@@ -43,7 +47,7 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
       {decision.spotlight && (
         <p className={`mt-2 flex items-center gap-1.5 text-[12.5px] font-semibold ${dark ? 'text-emerald-300' : 'text-emerald-700'}`}>
           <UsersRound size={14} className="shrink-0" />
-          <span>Only the three demo drivers competed for this ride</span>
+          <span>Only the demo drivers and drivers open in a Driver tab competed for this ride</span>
         </p>
       )}
 
@@ -64,45 +68,54 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
         <p className={`mt-4 text-sm ${muted}`}>No other driver was in reach.</p>
       ) : (
         <div className="mt-4">
-          <table className="w-full border-separate border-spacing-y-1 text-left">
+          {/* two rows per candidate: the name across the table, then its numbers under the column heads */}
+          <table className="w-full border-separate border-spacing-0 text-left">
             <thead>
               <tr className={`text-[10.5px] font-semibold uppercase tracking-wide ${muted}`}>
-                <th className="px-2 pb-1 font-semibold">Driver · pickup · pay per hour so far · hours</th>
-                <th className="w-[40%] px-2 pb-1 font-semibold">Score</th>
+                <th scope="col" className="px-2 pb-1 font-semibold" title="Distance from the driver to the pickup">Pickup</th>
+                <th scope="col" className="px-1 pb-1 text-right font-semibold"
+                  title="Value per hour so far: trip worth minus empty drives, per hour online (what the rule balances)">Value/h</th>
+                <th scope="col" className="px-1 pb-1 text-right font-semibold" title="Take-home pay per hour so far">Pay/h</th>
+                <th scope="col" className="px-1 pb-1 text-right font-semibold" title="Hours online this week">Hours</th>
+                <th scope="col" className="w-[36%] px-2 pb-1 font-semibold">Score</th>
               </tr>
             </thead>
-            <tbody>
-              {rows.map((c) => (
-                <tr key={c.driver_id} data-chosen={c.chosen ? 'true' : 'false'}
-                  className={c.chosen ? (dark ? 'bg-accent/[0.1]' : 'bg-accent-50') : ''}>
-                  <td className="rounded-l-xl py-2 pl-2 pr-1 align-middle">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <GroupDot group={c.group} />
-                      <span className="sr-only">{groupName(c.group)}</span>
-                      <span className={`truncate text-[13.5px] ${c.chosen ? 'font-bold' : 'font-semibold'}`}>{c.name}</span>
-                      {c.chosen && (
-                        <span className="shrink-0 rounded-full bg-accent px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white">Chosen</span>
-                      )}
-                    </div>
-                    <div className={`mt-0.5 whitespace-nowrap text-[11.5px] tabular ${muted}`}>
-                      <span>{fmtKm(c.pickup_km)}</span>
-                      {' · '}
-                      <span className={dark ? 'font-semibold text-white/85' : 'font-semibold text-neutral-800'}>{fmtRate(c.rate, currency)}</span>
-                      {' · '}
-                      <span>{fmtHours(c.hours_week)}</span>
-                    </div>
-                  </td>
-                  <td className="rounded-r-xl py-2 pl-1 pr-2 align-middle">
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1">
-                        <ScoreBar value={c.value} pay={c.pay_penalty} access={c.access_penalty} future={c.future} scale={scale} theme={theme} />
+            {rows.map((c) => {
+              const bg = c.chosen ? (dark ? 'bg-accent/[0.1]' : 'bg-accent-50') : '';
+              const chosen = c.chosen ? 'true' : 'false';
+              const cell = `pb-2 text-[12px] tabular align-middle ${bg}`;
+              return (
+                <tbody key={c.driver_id}>
+                  <tr data-chosen={chosen}>
+                    <td colSpan={5} className={`rounded-t-xl px-2 pb-0.5 pt-2 ${bg}`}>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <GroupDot group={c.group} />
+                        <span className="sr-only">{groupName(c.group)}</span>
+                        <span className={`truncate text-[13.5px] ${c.chosen ? 'font-bold' : 'font-semibold'}`}>{c.name}</span>
+                        {c.chosen && (
+                          <span className="shrink-0 rounded-full bg-accent px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-white">Chosen</span>
+                        )}
                       </div>
-                      <span className="w-9 shrink-0 text-right text-[12px] font-semibold tabular">{fmtNumber(c.score, 1)}</span>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
+                    </td>
+                  </tr>
+                  <tr data-testid="candidate-numbers" data-chosen={chosen}>
+                    <td className={`rounded-bl-xl px-2 ${cell} ${muted}`}>{fmtKm(c.pickup_km)}</td>
+                    <td className={`px-1 text-right font-semibold ${cell} ${dark ? 'text-white/90' : 'text-neutral-800'}`}>{fmtRate(c.rate, currency)}</td>
+                    <td className={`px-1 text-right ${cell}`}>{fmtRate(c.pay_rate, currency)}</td>
+                    <td className={`px-1 text-right ${cell} ${muted}`}>{fmtHours(c.hours_week)}</td>
+                    <td className={`rounded-br-xl px-2 ${cell}`}>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1">
+                          <ScoreBar value={c.value} pay={c.pay_penalty} access={c.access_penalty} future={c.future} scale={scale} theme={theme} />
+                        </div>
+                        <span className="w-9 shrink-0 text-right font-semibold">{fmtNumber(c.score, 1)}</span>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr aria-hidden><td colSpan={5} className="h-1 p-0" /></tr>
+                </tbody>
+              );
+            })}
           </table>
           {!compact && <div className="mt-2 px-1"><ScoreLegend theme={theme} /></div>}
         </div>

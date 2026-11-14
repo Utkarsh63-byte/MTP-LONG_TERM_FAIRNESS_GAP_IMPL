@@ -275,7 +275,7 @@ class MaxMinRatePolicy(_Rule):
     budget stops it from sending a far-away driver for a near-worthless trip.
     """
 
-    name = "Max-min pay per hour"
+    name = "Max-min value per hour"
     score_label = ("minus pay per hour so far: lower earners first; drivers more than "
                    "25% below the best value are not eligible and rank last")
 

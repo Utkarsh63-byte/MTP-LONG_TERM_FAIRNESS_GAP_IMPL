@@ -16,7 +16,7 @@ from fairfare.algorithms import registry as R
 
 ROW_KEYS = ["algorithm", "name", "family", "total_value", "rate_ratio", "rate_between",
             "rate_var", "gini_rate", "util_var", "util_adj_var", "idle", "service_rate",
-            "served", "rate_ft", "rate_pt"]
+            "served", "rate_ft", "rate_pt", "pay_ratio", "pay_ft", "pay_pt", "pay_total"]
 
 
 @pytest.fixture(scope="module")
@@ -144,3 +144,24 @@ def test_early_frames_have_no_ratio_until_both_groups_have_enough_drivers():
     cum = np.array([10.0, 12.0, 14.0, 20.0, 22.0, 24.0])
     ratio, between = X.rate_stats(cum, np.full(6, 2.0), group, 2.0)
     assert ratio == pytest.approx(22.0 / 12.0) and between > 0
+
+
+def test_pay_columns_are_the_driver_share_of_tariff_fares(run, tiny_bundle_path, models):
+    import numpy as np
+
+    from fairfare.engine.replay import run_replay
+    from fairfare.sim import adapter as A
+
+    rt = A.load_runtime("tiny", bundle_path=tiny_bundle_path, models_dir=models,
+                        personas=False)
+    pol = R.make_policy("greedy_eff", rt.cfg, rt.scenario, models_dir=models)
+    res = run_replay(rt.scenario, pol, rt.dispatch_utility, method="greedy_eff")
+    pay = X.assignment_pay(res, rt)
+    assert (pay > 0).all() and len(pay) == res.n_assigned
+    row = next(r for r in _rows(run[0]) if r["algorithm"] == "greedy_eff")
+    assert float(row["pay_total"]) == pytest.approx(float(pay.sum()), rel=1e-6)
+    fr = json.loads((run[0] / "tiny" / "frames_greedy_eff.json").read_text())
+    assert "pay_ratio" in fr["frames"][-1]
+    share = rt.meta["tariff"].get("driver_share", 0.75)
+    t = rt.meta["tariff"]
+    assert pay.min() >= share * t["min_fare"] - 1e-9

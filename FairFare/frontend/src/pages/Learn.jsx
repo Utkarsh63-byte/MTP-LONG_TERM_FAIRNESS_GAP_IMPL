@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { BookOpen, Check, Minus, Quote } from 'lucide-react';
 import { useAsync, useBackend } from '../api/backend';
 import { SiteLayout, PageHeader, Card, EmptyState } from '../components/SiteLayout';
@@ -80,7 +82,11 @@ function driverFacts(d) {
   return Object.entries(d).filter(([k, v]) => !['name', 'group', 'group_name', 'id', 'key'].includes(k) && typeof v !== 'object');
 }
 
-const FACT_LABEL = { hours_week: 'Hours this week', earned_week: 'Earned this week', earnings: 'Earned', earned: 'Earned', rate: 'Per hour', idle_hours: 'Idle hours' };
+// the thesis's money per driver is value (trip worth minus empty drives), not take-home pay
+const FACT_LABEL = {
+  hours: 'Hours this week', hours_week: 'Hours this week', earned_week: 'Value this week', earnings: 'Value this week',
+  earned: 'Value this week', rate: 'Value per hour', idle_hours: 'Idle hours',
+};
 
 function Situation({ s }) {
   if (!s) return null;
@@ -128,7 +134,7 @@ function Situation({ s }) {
       )}
       {fleet && (
         <div className="mt-4 flex flex-wrap gap-2">
-          {[['n_drivers', 'Fleet'], ['rate_ft', 'Full-time per hour'], ['rate_pt', 'Part-time per hour'], ['rate_ratio', 'PT / FT']]
+          {[['n_drivers', 'Fleet'], ['rate_ft', 'Full-time value per hour'], ['rate_pt', 'Part-time value per hour'], ['rate_ratio', 'Value per hour, PT ÷ FT']]
             .filter(([k]) => fleet[k] != null)
             .map(([k, label]) => (
               <span key={k} className="rounded-full bg-neutral-100 px-3 py-1 text-[12.5px]">
@@ -214,6 +220,12 @@ export default function Learn() {
   const backend = useBackend();
   const learn = useAsync(() => backend.learn(), [backend]);
   const d = learn.data;
+  // /learn#algo-ours (the Rider quote's info button): the guide loads first, then scroll to that rule
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!d || !hash) return;
+    document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: 'start' });
+  }, [d, hash]);
   const byFamily = {};
   for (const a of d?.algorithms ?? []) (byFamily[a.family] ||= []).push(a);
   const ordered = FAMILY_ORDER.flatMap((f) => byFamily[f] ?? []).concat((d?.algorithms ?? []).filter((a) => !FAMILY_ORDER.includes(a.family)));
