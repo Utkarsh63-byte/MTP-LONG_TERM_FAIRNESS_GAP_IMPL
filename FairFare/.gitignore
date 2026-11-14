@@ -1,0 +1,12 @@
+# FairFare - generated or downloaded files
+.venv/
+data/raw/
+data/bundles/*/trips.parquet
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+*.log

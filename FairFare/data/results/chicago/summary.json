@@ -1,0 +1,46 @@
+{
+ "city": "chicago",
+ "created": "2026-11-14T16:33:46",
+ "unit": "money",
+ "episodes": 60,
+ "algorithms": [
+  "nearest",
+  "greedy_eff",
+  "hungarian",
+  "greedy",
+  "reassign",
+  "laf",
+  "brp",
+  "kang",
+  "ours",
+  "ours_hungarian",
+  "nash_hours",
+  "maxmin_rate"
+ ],
+ "skipped": {},
+ "fleet": "base fleet, no demo personas",
+ "dispatch": "train tables (trips before the test week)",
+ "world": "all trips",
+ "seconds": {
+  "nearest": 0.22,
+  "greedy_eff": 0.23,
+  "hungarian": 0.19,
+  "greedy": 0.3,
+  "reassign": 0.35,
+  "laf": 0.21,
+  "brp": 0.49,
+  "kang": 0.47,
+  "ours": 0.63,
+  "ours_hungarian": 0.39,
+  "nash_hours": 0.21,
+  "maxmin_rate": 0.22
+ },
+ "notes": [
+  "Full test week 2019-03-25 to 2019-03-31: 200 drivers, 7,422 requests (sample rate 0.0315, offered load 0.60).",
+  "Money units: drivers earn $3.58 per loaded km, minus the empty drive to the pickup.",
+  "The dispatcher decides on travel tables built only from trips before the test week; what really happens uses tables built from every trip.",
+  "Pay per hour counts drivers with at least 2 hours online, as in the thesis metrics.",
+  "Learned rules use value tables trained for 60 episodes on the training week and a seasonal-naive forecast week."
+ ],
+ "research_reference": null
+}

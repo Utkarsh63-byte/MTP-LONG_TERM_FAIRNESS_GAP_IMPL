@@ -1,0 +1,122 @@
+import { describe, expect, test } from 'vitest';
+import {
+  fmtMoney, fmtMoneyCompact, fmtRate, fmtHours, fmtRatio, fmtPct, fmtKm, fmtMin,
+  fmtNumber, fmtSig, initials, groupColor, groupName, ratioTone, splitClock,
+  fmtSigned, GROUPS, ACCENT,
+} from './format';
+
+describe('money', () => {
+  test('dollars: two decimals below 1000, grouping above', () => {
+    expect(fmtMoney(12.4, '$')).toBe('$12.40');
+    expect(fmtMoney(0, '$')).toBe('$0.00');
+    expect(fmtMoney(1234.5, '$')).toBe('$1,235');
+    expect(fmtMoney(-3.2, '$')).toBe('-$3.20');
+  });
+  test('rupees: whole numbers with Indian grouping', () => {
+    expect(fmtMoney(186.4, '₹')).toBe('₹186');
+    expect(fmtMoney(1234567, '₹')).toBe('₹12,34,567');
+    expect(fmtMoney(-40, '₹')).toBe('-₹40');
+  });
+  test('explicit decimals and missing values', () => {
+    expect(fmtMoney(5, '$', { decimals: 0 })).toBe('$5');
+    expect(fmtMoney(5.257, '₹', { decimals: 1 })).toBe('₹5.3');
+    expect(fmtMoney(null, '$')).toBe('–');
+    expect(fmtMoney(undefined)).toBe('–');
+    expect(fmtMoney(NaN, '$')).toBe('–');
+  });
+  test('default currency is $', () => {
+    expect(fmtMoney(2)).toBe('$2.00');
+  });
+  test('compact money', () => {
+    expect(fmtMoneyCompact(950, '$')).toBe('$950');
+    expect(fmtMoneyCompact(48912, '$')).toBe('$48.9k');
+    expect(fmtMoneyCompact(2_340_000, '$')).toBe('$2.34M');
+    expect(fmtMoneyCompact(489_312, '₹')).toBe('₹4.89 L');
+    expect(fmtMoneyCompact(12_300_000, '₹')).toBe('₹1.23 Cr');
+    expect(fmtMoneyCompact(8_400, '₹')).toBe('₹8.4k');
+    expect(fmtMoneyCompact(null, '₹')).toBe('–');
+  });
+  test('rate per hour', () => {
+    expect(fmtRate(31.2, '$')).toBe('$31.20/h');
+    expect(fmtRate(105.3, '₹')).toBe('₹105/h');
+    expect(fmtRate(null, '₹')).toBe('–');
+  });
+});
+
+describe('hours, ratios and other numbers', () => {
+  test('hours always have one decimal', () => {
+    expect(fmtHours(12.345)).toBe('12.3 h');
+    expect(fmtHours(0)).toBe('0.0 h');
+    expect(fmtHours(61)).toBe('61.0 h');
+    expect(fmtHours(null)).toBe('–');
+    expect(fmtHours(3.25, { unit: false })).toBe('3.3');
+  });
+  test('ratios always have two decimals', () => {
+    expect(fmtRatio(0.9666)).toBe('0.97');
+    expect(fmtRatio(1)).toBe('1.00');
+    expect(fmtRatio(1.538)).toBe('1.54');
+    expect(fmtRatio(null)).toBe('–');
+    expect(fmtRatio(Infinity)).toBe('–');
+  });
+  test('percent, km, minutes', () => {
+    expect(fmtPct(0.923)).toBe('92%');
+    expect(fmtPct(0.9234, 1)).toBe('92.3%');
+    expect(fmtPct(null)).toBe('–');
+    expect(fmtKm(4.234)).toBe('4.2 km');
+    expect(fmtKm(12)).toBe('12.0 km');
+    expect(fmtMin(12.4)).toBe('12 min');
+    expect(fmtMin(0.4)).toBe('<1 min');
+    expect(fmtMin(75)).toBe('1 h 15 min');
+    expect(fmtMin(null)).toBe('–');
+  });
+  test('plain numbers and significant digits', () => {
+    expect(fmtNumber(1234.4)).toBe('1,234');
+    expect(fmtNumber(3.14159, 2)).toBe('3.14');
+    expect(fmtSig(2.9712)).toBe('2.97');
+    expect(fmtSig(0.011)).toBe('0.011');
+    expect(fmtSig(12.345)).toBe('12.3');
+    expect(fmtSig(1240.6)).toBe('1,241');
+    expect(fmtSig(0)).toBe('0');
+    expect(fmtSig(null)).toBe('–');
+    expect(fmtSig(2.9712, '₹')).toBe('2.97'); // safe as a (value, currency) column formatter
+  });
+  test('signed numbers', () => {
+    expect(fmtSigned(2.345, 1)).toBe('+2.3');
+    expect(fmtSigned(-0.5, 1)).toBe('−0.5');
+    expect(fmtSigned(0, 1)).toBe('0.0');
+  });
+});
+
+describe('labels', () => {
+  test('initials', () => {
+    expect(initials('Ramesh Kumar')).toBe('RK');
+    expect(initials('Carlos M.')).toBe('CM');
+    expect(initials('Mohan')).toBe('M');
+    expect(initials('')).toBe('?');
+    expect(initials(null)).toBe('?');
+  });
+  test('groups', () => {
+    expect(groupColor(0)).toBe('#3B82F6');
+    expect(groupColor(1)).toBe('#F97316');
+    expect(groupColor(2)).toBe('#8B5CF6');
+    expect(groupColor(9)).toBe('#9CA3AF');
+    expect(groupName(0)).toBe('Full-time');
+    expect(groupName(1)).toBe('Part-time');
+    expect(groupName(2)).toBe('In-between');
+    expect(GROUPS).toHaveLength(3);
+    expect(ACCENT).toBe('#10B981');
+  });
+  test('ratio tone: 1.00 is fair', () => {
+    expect(ratioTone(1.0)).toBe('good');
+    expect(ratioTone(0.95)).toBe('good');
+    expect(ratioTone(1.2)).toBe('warn');
+    expect(ratioTone(0.8)).toBe('warn');
+    expect(ratioTone(1.54)).toBe('bad');
+    expect(ratioTone(null)).toBe('none');
+  });
+  test('clock split', () => {
+    expect(splitClock('Fri 18:04')).toEqual({ day: 'Fri', time: '18:04' });
+    expect(splitClock('18:04')).toEqual({ day: '', time: '18:04' });
+    expect(splitClock(null)).toEqual({ day: '', time: '--:--' });
+  });
+});

@@ -1,0 +1,100 @@
+{
+ "city": "nyc",
+ "created": "2026-11-14T16:33:41",
+ "unit": "money",
+ "episodes": 60,
+ "algorithms": [
+  "nearest",
+  "greedy_eff",
+  "hungarian",
+  "greedy",
+  "reassign",
+  "laf",
+  "brp",
+  "kang",
+  "ours",
+  "ours_hungarian",
+  "nash_hours",
+  "maxmin_rate"
+ ],
+ "skipped": {},
+ "fleet": "base fleet, no demo personas",
+ "dispatch": "train tables (trips before the test week)",
+ "world": "all trips",
+ "seconds": {
+  "nearest": 0.2,
+  "greedy_eff": 0.21,
+  "hungarian": 0.16,
+  "greedy": 0.25,
+  "reassign": 0.24,
+  "laf": 0.19,
+  "brp": 0.54,
+  "kang": 0.51,
+  "ours": 0.67,
+  "ours_hungarian": 0.36,
+  "nash_hours": 0.18,
+  "maxmin_rate": 0.19
+ },
+ "notes": [
+  "Full test week 2016-03-25 to 2016-03-31: 200 drivers, 6,604 requests (sample rate 0.0030, offered load 0.60).",
+  "Money units: drivers earn $3.95 per loaded km, minus the empty drive to the pickup.",
+  "The dispatcher decides on travel tables built only from trips before the test week; what really happens uses tables built from every trip.",
+  "Pay per hour counts drivers with at least 2 hours online, as in the thesis metrics.",
+  "Learned rules use value tables trained for 60 episodes on the training week and a seasonal-naive forecast week.",
+  "The thesis reference numbers are in distance units and use the research protocol, so compare their pattern, not their size."
+ ],
+ "research_reference": {
+  "source": "outputs/table1_methods.csv of the thesis run (research protocol)",
+  "unit": "distance (km-equivalent), not money",
+  "rows": [
+   {
+    "method": "Greedy",
+    "total_utility": 11708.255477309227,
+    "rate_group_ratio": 1.8425008397609313,
+    "rate_var_between": 0.5297050609217666,
+    "rate_var": 1.8089960390337774,
+    "util_var": 0.020172400506117537
+   },
+   {
+    "method": "REASSIGN",
+    "total_utility": 11437.19923967123,
+    "rate_group_ratio": 1.6241287489356302,
+    "rate_var_between": 0.30596121976460117,
+    "rate_var": 1.4393559119896704,
+    "util_var": 0.02139668595438814
+   },
+   {
+    "method": "LAF",
+    "total_utility": 11703.552782475948,
+    "rate_group_ratio": 1.910291622017245,
+    "rate_var_between": 0.5973464922596456,
+    "rate_var": 1.6410886659501132,
+    "util_var": 0.021617047472747942
+   },
+   {
+    "method": "Balance Ride-Pooling",
+    "total_utility": 10372.776610791683,
+    "rate_group_ratio": 1.6224226232787085,
+    "rate_var_between": 0.2515667941629104,
+    "rate_var": 1.23769094082277,
+    "util_var": 0.01401459757058916
+   },
+   {
+    "method": "Kang et al. (reproduced)",
+    "total_utility": 10221.338387966156,
+    "rate_group_ratio": 1.624286746755914,
+    "rate_var_between": 0.24733003728601005,
+    "rate_var": 1.2509183141184554,
+    "util_var": 0.012945951179837774
+   },
+   {
+    "method": "Ours (Gap 1+2)",
+    "total_utility": 10144.835279345512,
+    "rate_group_ratio": 0.9652167163799059,
+    "rate_var_between": 0.0010579283832068084,
+    "rate_var": 0.44556604443438175,
+    "util_var": 0.008070172881425142
+   }
+  ]
+ }
+}

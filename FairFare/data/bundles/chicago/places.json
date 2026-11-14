@@ -1,0 +1,114 @@
+[
+ {
+  "name": "Willis Tower",
+  "lat": 41.8789,
+  "lon": -87.6359,
+  "kind": "business",
+  "node_id": 31
+ },
+ {
+  "name": "Navy Pier",
+  "lat": 41.8917,
+  "lon": -87.6086,
+  "kind": "landmark",
+  "node_id": 7
+ },
+ {
+  "name": "O'Hare Airport",
+  "lat": 41.9742,
+  "lon": -87.9073,
+  "kind": "airport",
+  "node_id": 75
+ },
+ {
+  "name": "Midway Airport",
+  "lat": 41.7868,
+  "lon": -87.7522,
+  "kind": "airport",
+  "node_id": 55
+ },
+ {
+  "name": "Millennium Park",
+  "lat": 41.8827,
+  "lon": -87.6233,
+  "kind": "park",
+  "node_id": 31
+ },
+ {
+  "name": "Wrigley Field",
+  "lat": 41.9484,
+  "lon": -87.6553,
+  "kind": "stadium",
+  "node_id": 5
+ },
+ {
+  "name": "United Center",
+  "lat": 41.8807,
+  "lon": -87.6742,
+  "kind": "stadium",
+  "node_id": 27
+ },
+ {
+  "name": "University of Chicago",
+  "lat": 41.7886,
+  "lon": -87.5987,
+  "kind": "university",
+  "node_id": 40
+ },
+ {
+  "name": "Lincoln Park Zoo",
+  "lat": 41.9211,
+  "lon": -87.634,
+  "kind": "park",
+  "node_id": 6
+ },
+ {
+  "name": "Union Station",
+  "lat": 41.8786,
+  "lon": -87.6403,
+  "kind": "station",
+  "node_id": 27
+ },
+ {
+  "name": "Water Tower Place",
+  "lat": 41.8975,
+  "lon": -87.6244,
+  "kind": "shopping",
+  "node_id": 7
+ },
+ {
+  "name": "Soldier Field",
+  "lat": 41.8623,
+  "lon": -87.6167,
+  "kind": "stadium",
+  "node_id": 32
+ },
+ {
+  "name": "Chinatown",
+  "lat": 41.852,
+  "lon": -87.632,
+  "kind": "landmark",
+  "node_id": 33
+ },
+ {
+  "name": "Wicker Park",
+  "lat": 41.9088,
+  "lon": -87.6796,
+  "kind": "shopping",
+  "node_id": 23
+ },
+ {
+  "name": "Northwestern Memorial Hospital",
+  "lat": 41.8955,
+  "lon": -87.6206,
+  "kind": "hospital",
+  "node_id": 7
+ },
+ {
+  "name": "Museum of Science and Industry",
+  "lat": 41.7906,
+  "lon": -87.5831,
+  "kind": "landmark",
+  "node_id": 40
+ }
+]

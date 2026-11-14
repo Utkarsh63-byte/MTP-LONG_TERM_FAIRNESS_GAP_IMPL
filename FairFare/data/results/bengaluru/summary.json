@@ -1,0 +1,47 @@
+{
+ "city": "bengaluru",
+ "created": "2026-11-14T16:33:48",
+ "unit": "money",
+ "episodes": 60,
+ "algorithms": [
+  "nearest",
+  "greedy_eff",
+  "hungarian",
+  "greedy",
+  "reassign",
+  "laf",
+  "brp",
+  "kang",
+  "ours",
+  "ours_hungarian",
+  "nash_hours",
+  "maxmin_rate"
+ ],
+ "skipped": {},
+ "fleet": "base fleet, no demo personas",
+ "dispatch": "train tables (trips before the test week)",
+ "world": "all trips",
+ "seconds": {
+  "nearest": 0.12,
+  "greedy_eff": 0.13,
+  "hungarian": 0.12,
+  "greedy": 0.14,
+  "reassign": 0.15,
+  "laf": 0.14,
+  "brp": 0.24,
+  "kang": 0.24,
+  "ours": 0.3,
+  "ours_hungarian": 0.23,
+  "nash_hours": 0.13,
+  "maxmin_rate": 0.12
+ },
+ "notes": [
+  "Full test week 2024-02-26 to 2024-03-03: 200 drivers, 2,706 requests (sample rate 0.0191, offered load 0.61).",
+  "Money units: drivers earn \u20b926.11 per loaded km, minus the empty drive to the pickup.",
+  "The dispatcher decides on travel tables built only from trips before the test week; what really happens uses tables built from every trip.",
+  "Pay per hour counts drivers with at least 2 hours online, as in the thesis metrics.",
+  "Learned rules use value tables trained for 60 episodes on the training week and a seasonal-naive forecast week.",
+  "This city is synthetic: the numbers show how the rules behave, not what happens in the real city."
+ ],
+ "research_reference": null
+}

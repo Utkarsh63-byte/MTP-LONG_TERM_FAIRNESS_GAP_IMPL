@@ -1,0 +1,9 @@
+{
+  "omega_total": 0.049620316559160056,
+  "omega_rate": 59.41599797446466,
+  "omega_util": 3674127.164268078,
+  "sample_rate": 0.01912565824193085,
+  "unit": "money",
+  "calibrated_on": "training week, efficiency-only warm-up",
+  "created": "2026-11-14T13:33:22"
+}
