@@ -99,7 +99,7 @@ In jsdom tests mock maplibre-gl.
   cars coloured by group, personas labelled, waiting requests pulsing, fresh
   assignments drawn as short-lived lines. Top bar: city, simulated clock (big),
   algorithm switcher, play/pause, speed (1x 5x 10x 30x 60x), traffic and surge
-  controls, story buttons (Friday 6 pm, Rush hour, Mohan waiting). KPI tiles:
+  controls, story buttons (Ramesh or Suresh?, Rush hour, Mohan waiting). KPI tiles:
   PT/FT pay-per-hour ratio (1.00 = fair, colour-coded), between-group variance,
   service rate, average wait, total value, online / busy / idle. Charts: ratio over
   time (from `metrics.history`), scatter of hours vs earnings per driver coloured by

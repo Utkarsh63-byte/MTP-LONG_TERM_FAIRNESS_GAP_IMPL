@@ -21,7 +21,7 @@ describe('Home', () => {
     const card = await screen.findByTestId('city-bengaluru');
     expect(within(card).getByText('Bengaluru')).toBeInTheDocument();
     expect(within(card).getByText(/synthetic/i)).toBeInTheDocument();
-    expect(await screen.findByText('FairFare (hours-aware fairness)')).toBeInTheDocument();
+    expect(await screen.findByRole('radio', { name: /FairFare \(hours-aware fairness\)/ })).toBeInTheDocument();
     expect(screen.getByText(/about this data/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /start live demo/i }));
     const rider = await screen.findByTestId('open-rider');
@@ -32,6 +32,52 @@ describe('Home', () => {
     expect(screen.getAllByRole('link', { name: /compare/i }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('link', { name: /learn/i }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('link', { name: /results/i }).length).toBeGreaterThan(0);
+  });
+
+  test('the rule chooser: ten rules in four families, one selected, with a card that explains it', async () => {
+    renderApp(<Home />);
+    const group = await screen.findByRole('radiogroup', { name: 'Dispatch rule' });
+    const options = within(group).getAllByRole('radio');
+    expect(options).toHaveLength(10);
+    for (const fam of ['Used by apps', 'From papers', 'FairFare (the thesis)', 'New extensions']) {
+      expect(within(group).getByText(fam)).toBeInTheDocument();
+    }
+    expect(options.filter((o) => o.getAttribute('aria-checked') === 'true')).toHaveLength(1);
+    const ours = within(group).getByRole('radio', { name: /FairFare \(hours-aware fairness\)/ });
+    expect(ours).toHaveAttribute('aria-checked', 'true');
+    const card = screen.getByTestId('rule-detail');
+    expect(within(card).getByRole('heading', { name: 'FairFare (hours-aware fairness)' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('Fair means');
+    expect(card).toHaveTextContent('equal value per hour (within and between groups) and equal busy share');
+    expect(card).toHaveTextContent('greedy, best pair first');
+    for (const g of ['Gap 1a', 'Gap 1b', 'Gap 2']) expect(card).toHaveTextContent(g);
+    expect(within(card).getByRole('link', { name: /how it decides/i })).toHaveAttribute('href', '/learn#algo-ours');
+    // the offline week of the chosen city, from the results
+    expect(await within(card).findByText('Value per hour, part-time ÷ full-time')).toBeInTheDocument();
+    fireEvent.click(within(group).getByRole('radio', { name: /Nearest driver/ }));
+    expect(within(group).getByRole('radio', { name: /Nearest driver/ })).toHaveAttribute('aria-checked', 'true');
+    expect(ours).toHaveAttribute('aria-checked', 'false');
+    expect(within(card).getByRole('heading', { name: 'Nearest driver' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('Sends the closest free driver.');
+    expect(card).toHaveTextContent('nothing (distance only)');
+    expect(card).toHaveTextContent('request by request');
+    expect(card).not.toHaveTextContent('Gap 1a');
+  });
+
+  test('the chosen rule is the one the session starts with', async () => {
+    const backend = makeMock();
+    const start = vi.spyOn(backend, 'startSession');
+    renderApp(<Home />, { backend });
+    const group = await screen.findByRole('radiogroup', { name: 'Dispatch rule' });
+    fireEvent.click(within(group).getByRole('radio', { name: /Hours-weighted Nash welfare/ }));
+    fireEvent.click(screen.getByRole('button', { name: /start live demo/i }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ city: 'bengaluru', algorithm: 'nash_hours' }));
+  });
+
+  test("the live session says it started at the city's local time and which day of data it replays", async () => {
+    renderApp(<Home />);
+    expect(await screen.findByText("Started at Bengaluru's local time (Fri 18:00) · replaying Fri 1 Mar 2024 · speed 10×")).toBeInTheDocument();
+    expect(screen.getByText(/each session starts at the city's local time right now/i)).toBeInTheDocument();
   });
 });
 
@@ -95,11 +141,11 @@ describe('Control room', () => {
     expect(screen.getByText(/average wait/i)).toBeInTheDocument();
     expect(screen.getByText(/total value/i)).toBeInTheDocument();
     expect(screen.getAllByText(/online/i).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: /friday 6 pm/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ramesh or suresh/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /rush hour/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /mohan waiting/i })).toBeInTheDocument();
     for (const x of ['1x', '5x', '10x', '30x', '60x']) expect(screen.getByRole('radio', { name: x })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /friday 6 pm/i }));
+    fireEvent.click(screen.getByRole('button', { name: /ramesh or suresh/i }));
     const story = await screen.findByTestId('story');
     expect(within(story).getAllByText(/old rule/i).length).toBeGreaterThan(0);
     expect(within(story).getAllByText(/fairfare/i).length).toBeGreaterThan(0);

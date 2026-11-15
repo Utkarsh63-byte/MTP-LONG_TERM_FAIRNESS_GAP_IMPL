@@ -9,13 +9,16 @@ export const SHAPES = {
   Geo: ['city', 'zones', 'nodes', 'places', 'center', 'zoom', 'bbox'],
   GeoNode: ['node_id', 'name', 'lat', 'lon'],
   Place: ['name', 'lat', 'lon', 'node_id', 'kind'],
-  Algorithm: ['id', 'name', 'family', 'short', 'gaps', 'model', 'trained', 'available'],
-  // spotlight = the "Demo focus" switch; focus_ids = the demo drivers plus drivers open in a
-  // Driver tab; guarantee = "Never leave a rider waiting"; driver_share = drivers' share of the fare
+  // fair_means: what the rule calls fair; matching: how it pairs requests and drivers in a batch
+  Algorithm: ['id', 'name', 'family', 'short', 'gaps', 'model', 'trained', 'available',
+    'fair_means', 'matching'],
+  // driver_share = drivers' share of the fare. A live session starts at the city's local time:
+  // timezone (IANA name), local_start (the city's wall clock then, ISO with offset; null for a
+  // fixed week), data_window ([first day, day after the last] of the data it replays)
   Session: ['city', 'city_name', 'algorithm', 'algorithm_name', 'speed', 'running', 'loading',
     't', 'clock', 'sim_iso', 'currency', 'traffic', 'surge', 'persona_ids',
     'demo_start_t', 'n_drivers', 'dispatch_interval_s', 'offer_timeout_s',
-    'spotlight', 'suggested_pickup', 'guarantee', 'focus_ids', 'driver_share'],
+    'suggested_pickup', 'driver_share', 'timezone', 'local_start', 'data_window'],
   Search: ['query', 'city', 'results', 'online'],
   // outside_km: straight-line km beyond the service area; pickups only inside it,
   // drop-offs up to 30 km outside (CONTRACTS 6.2 rule 14)
@@ -24,11 +27,10 @@ export const SHAPES = {
   Quote: ['fare', 'currency', 'distance_km', 'duration_min', 'pickup_eta_min',
     'traffic_factor', 'pickup', 'dropoff', 'pickup_zone', 'dropoff_zone',
     'dropoff_outside_km', 'driver_pay', 'driver_share'],
-  // searching_among: the demo-focus drivers who can reach a searching rider-tab ride (null = everyone competes)
   Ride: ['id', 'status', 'manual', 'rider_name', 'pickup', 'dropoff',
     'requested_at', 'assigned_at', 'picked_at', 'dropped_at',
     'fare', 'currency', 'distance_km', 'duration_min', 'eta_min',
-    'driver', 'decision_id', 'route', 'dropoff_outside_km', 'searching_among'],
+    'driver', 'decision_id', 'route', 'dropoff_outside_km'],
   DriverCard: ['id', 'name', 'car', 'colour', 'plate', 'rating', 'lat', 'lon', 'bearing', 'group'],
   Persona: ['id', 'name', 'persona', 'group', 'group_name', 'online', 'manual', 'status',
     'lat', 'lon', 'bearing', 'car', 'week', 'today', 'fleet', 'offer', 'ride', 'recent'],
@@ -48,7 +50,7 @@ export const SHAPES = {
     'pickup_km', 'pickup_min', 'trip_km', 'trip_min', 'earn', 'fare',
     'traffic_factor', 'expires_in_s', 'driver_share', 'dispatch_value', 'trip_value', 'deadhead_cost'],
   Decision: ['id', 't', 'clock', 'ride_id', 'algorithm', 'algorithm_name', 'chosen_driver_id',
-    'chosen_name', 'candidates', 'counterfactual', 'explanation', 'spotlight'],
+    'chosen_name', 'candidates', 'counterfactual', 'explanation'],
   Counterfactual: ['algorithm', 'algorithm_name', 'chosen_driver_id', 'chosen_name', 'candidates'],
   // rate = value per hour so far (what the rule balances); pay_rate = take-home pay per hour so far
   Candidate: ['driver_id', 'name', 'group', 'pickup_km', 'pickup_min', 'value', 'pay_penalty',
@@ -93,10 +95,8 @@ export const RIDE_DONE = ['completed', 'cancelled', 'expired'];
 export const PERSONA_STATUSES = ['offline', 'idle', 'offered', 'to_pickup', 'on_trip'];
 export const EVENT_KINDS = ['requested', 'assigned', 'offer', 'accepted', 'declined', 'picked_up',
   'completed', 'expired', 'cancelled'];
-export const STORIES = ['friday-6pm', 'rush-hour', 'mohan-waiting'];
-export const CONTROL_ACTIONS = ['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge', 'spotlight', 'guarantee'];
-/** Rider-tab rides compete only among the demo drivers this long (CONTRACTS 6.2 rule 9). */
-export const SPOTLIGHT_FALLBACK_S = 60;
+export const STORIES = ['ramesh-or-suresh', 'rush-hour', 'mohan-waiting'];
+export const CONTROL_ACTIONS = ['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge'];
 export const FAMILY_ORDER = ['apps', 'paper', 'yours', 'new'];
 
 // tick rows

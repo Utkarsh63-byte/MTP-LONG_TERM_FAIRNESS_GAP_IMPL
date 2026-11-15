@@ -1,24 +1,34 @@
 import { describe, expect, test } from 'vitest';
-import { CONTROL_ACTIONS, SHAPES, SPOTLIGHT_FALLBACK_S } from './contract';
+import * as contract from './contract';
 import server from '../test/fixtures/server_keys.json';
 
+const { CONTROL_ACTIONS, SHAPES, STORIES } = contract;
 const sorted = (a) => [...a].sort();
 
-// The keys docs/CONTRACTS.md section 7 added for demo focus, place search and pay vs value.
+// The keys docs/CONTRACTS.md section 7 holds for place search, pay vs value, the
+// ten rules and (user test 3) the local-time start without demo switches.
 describe('contract key lists', () => {
-  test('Session carries demo focus, the suggested pickup, the service guarantee and the pay share', () => {
-    expect(SHAPES.Session).toEqual(expect.arrayContaining(['spotlight', 'suggested_pickup', 'guarantee', 'focus_ids', 'driver_share']));
+  test('Session: the suggested pickup, the pay share and the local time the session started at', () => {
+    expect(SHAPES.Session).toEqual(expect.arrayContaining(['suggested_pickup', 'driver_share',
+      'timezone', 'local_start', 'data_window']));
+    for (const gone of ['spotlight', 'guarantee', 'focus_ids']) expect(SHAPES.Session).not.toContain(gone);
     expect(SHAPES.Session).toHaveLength(23);
   });
 
-  test('Ride says who a searching ride waits for and how far outside the area it ends', () => {
-    expect(SHAPES.Ride).toEqual(expect.arrayContaining(['searching_among', 'dropoff_outside_km']));
-    expect(SHAPES.Ride).toHaveLength(20);
+  test('Ride says how far outside the area it ends, and no longer who it waits for', () => {
+    expect(SHAPES.Ride).toContain('dropoff_outside_km');
+    expect(SHAPES.Ride).not.toContain('searching_among');
+    expect(SHAPES.Ride).toHaveLength(19);
   });
 
-  test('Decision says when only the demo-focus drivers competed', () => {
-    expect(SHAPES.Decision).toContain('spotlight');
-    expect(SHAPES.Decision).toHaveLength(12);
+  test('Decision has no demo-focus flag', () => {
+    expect(SHAPES.Decision).not.toContain('spotlight');
+    expect(SHAPES.Decision).toHaveLength(11);
+  });
+
+  test('Algorithm says what the rule calls fair and how it matches', () => {
+    expect(SHAPES.Algorithm).toEqual(['id', 'name', 'family', 'short', 'gaps', 'model', 'trained', 'available',
+      'fair_means', 'matching']);
   });
 
   test('Search and SearchResult (where a result can be a pickup or a drop-off)', () => {
@@ -42,15 +52,17 @@ describe('contract key lists', () => {
     expect(SHAPES.Suggestion).toEqual(['name', 'lat', 'lon', 'kind', 'zone', 'rides_per_hour']);
   });
 
-  test('control actions and the demo-focus window', () => {
-    expect(CONTROL_ACTIONS).toEqual(['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge', 'spotlight', 'guarantee']);
-    expect(SPOTLIGHT_FALLBACK_S).toBe(60);
+  test('control actions have no demo switches, and the stories', () => {
+    expect(CONTROL_ACTIONS).toEqual(['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge']);
+    expect(contract.SPOTLIGHT_FALLBACK_S).toBeUndefined();
+    expect(STORIES).toEqual(['ramesh-or-suresh', 'rush-hour', 'mohan-waiting']);
   });
 });
 
 // src/test/fixtures/server_keys.json holds the key sets the backend itself tests
-// (backend/tests/test_live.py, fairfare/geocode.py, fairfare/api/app.py) and one live
-// /api/suggestions answer, so the lists here cannot drift from the server.
+// (written by scripts/server_keys.py from backend/tests/test_live.py, test_api.py,
+// fairfare/geocode.py, fairfare/api/app.py and a live /api/suggestions answer), so
+// the lists here cannot drift from the server.
 describe('contract key lists match the server', () => {
   for (const [name, keys] of Object.entries(server.shapes)) {
     test(name, () => {

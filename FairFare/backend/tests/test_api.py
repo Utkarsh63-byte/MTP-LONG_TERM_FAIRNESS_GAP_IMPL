@@ -6,6 +6,7 @@ import importlib.util
 import json
 import shutil
 import warnings
+from datetime import datetime, timezone
 
 import numpy as np
 import pytest
@@ -23,13 +24,24 @@ pytestmark = pytest.mark.filterwarnings("ignore::UserWarning")
 CITY_KEYS = {"id", "name", "country", "kind", "description", "currency", "center", "zoom",
              "n_nodes", "n_drivers", "limitations", "source", "source_url", "trained"}
 GEO_KEYS = {"city", "zones", "nodes", "places", "center", "zoom", "bbox"}
-ALGO_KEYS = {"id", "name", "family", "short", "gaps", "model", "trained", "available"}
+ALGO_KEYS = {"id", "name", "family", "short", "gaps", "model", "trained", "available",
+             "fair_means", "matching"}
 COMPARE_KEYS = {"city", "currency", "a", "b", "a_name", "b_name", "hours", "frames",
                 "scatter", "summary"}
 RESULTS_KEYS = {"city", "currency", "created", "rows", "notes", "research_reference"}
 ROW_KEYS = {"algorithm", "name", "family", "total_value", "rate_ratio", "rate_between",
             "rate_var", "gini_rate", "util_var", "util_adj_var", "idle", "service_rate",
             "served", "rate_ft", "rate_pt", "pay_ratio", "pay_ft", "pay_pt", "pay_total"}
+
+
+# The live session starts at the city's local time; the tiny city is in UTC and the
+# tests pin "now" to a Friday at 18:00 (the evening the old fixed demo started at).
+FRIDAY = datetime(2026, 11, 20, 18, 0, tzinfo=timezone.utc)
+NOW = {"t": FRIDAY}
+
+
+def _now():
+    return NOW["t"]
 
 
 # ---------------------------------------------------------------- fixtures
@@ -64,7 +76,7 @@ def app(tiny_bundle_path, models, dist, results, tmp_path_factory):
     cities = {"tiny": {"bundle_path": tiny_bundle_path, "models_dir": models},
               "bare": {"bundle_path": tiny_bundle_path, "models_dir": bare}}
     return create_app(cities=cities, results_dir=results, start_engine=False,
-                      default_city="tiny", frontend_dist=dist)
+                      default_city="tiny", frontend_dist=dist, now=_now)
 
 
 @pytest.fixture(scope="module")
@@ -148,6 +160,7 @@ def test_city_geo(client):
 def test_algorithms(client):
     algos = client.get("/api/algorithms?city=tiny").json()
     assert all(set(a) == ALGO_KEYS for a in algos)
+    assert len(algos) == 10
     by = {a["id"]: a for a in algos}
     assert by["ours"]["trained"] is True and by["kang"]["trained"] is True
     bare = {a["id"]: a for a in client.get("/api/algorithms?city=bare").json()}
@@ -202,11 +215,10 @@ def test_every_control_action(fresh, app):
     assert s["algorithm"] == "ours" and s["algorithm_name"].startswith("FairFare")
     assert post("traffic", 1.3).json()["traffic"] == 1.3
     assert post("surge", 1.2).json()["surge"] == 1.2
-    assert post("spotlight", False).json()["spotlight"] is False
-    assert post("spotlight", True).json()["spotlight"] is True
     for action, value, code in (("rewind", None, 400), ("speed", 0, 400),
                                 ("traffic", "heavy", 400), ("algorithm", "nope", 400),
-                                ("surge", 99, 400), ("spotlight", "maybe", 400)):
+                                ("surge", 99, 400), ("spotlight", True, 400),
+                                ("guarantee", False, 400)):
         r = post(action, value)
         assert r.status_code == code, (action, value)
         _detail(r)
@@ -328,7 +340,7 @@ def test_offer_decline_over_rest(fresh, app):
 
 # ---------------------------------------------------------------- stories
 def test_scenario_story(fresh):
-    r = fresh.post("/api/scenario/friday-6pm")
+    r = fresh.post("/api/scenario/ramesh-or-suresh")
     assert r.status_code == 200, r.text
     story = r.json()
     assert set(story) == STORY_KEYS and set(story["decisions"]) == {"kang", "ours"}
@@ -599,10 +611,35 @@ def test_suggestions_endpoint_uses_the_trip_data(fresh):
     assert fresh.get("/api/suggestions", params={"lat": "x", "lon": 1}).status_code == 400
 
 
-def test_guarantee_control_and_session_keys(fresh):
-    post = lambda v: fresh.post("/api/session/control",  # noqa: E731
-                                json={"action": "guarantee", "value": v})
-    assert post(False).json()["guarantee"] is False
-    s = post(True).json()
-    assert s["guarantee"] is True and set(s) == SESSION_KEYS
-    assert post("sometimes").status_code == 400
+def test_the_demo_switches_are_gone(fresh):
+    for action in ("spotlight", "guarantee"):
+        r = fresh.post("/api/session/control", json={"action": action, "value": False})
+        assert r.status_code == 400 and "Unknown action" in _detail(r)
+    s = fresh.get("/api/session").json()
+    assert set(s) == SESSION_KEYS and not {"spotlight", "guarantee", "focus_ids"} & set(s)
+
+
+# ---------------------------------------------------------------- user test 3
+def test_a_session_starts_at_the_city_local_time_and_restarts_from_the_new_time(client):
+    try:
+        s = client.post("/api/session", json={"city": "tiny"}).json()
+        assert s["clock"] == "Fri 18:00" and s["timezone"] == "UTC"
+        assert s["local_start"].startswith("2026-11-20T18:00:00")
+        assert s["sim_iso"].startswith("2024-01-12T18:00")   # a real Friday in the data
+        assert s["data_window"] == ["2024-01-07", "2024-01-14"]
+        NOW["t"] = datetime(2026, 11, 18, 14, 5, 30, tzinfo=timezone.utc)   # a Wednesday
+        s = client.post("/api/session", json={}).json()
+        assert s["clock"] == "Wed 14:05" and s["sim_iso"] == "2024-01-10T14:05:30"
+        assert s["local_start"].startswith("2026-11-18T14:05:30")
+        assert s["t"] == s["demo_start_t"]
+    finally:
+        NOW["t"] = FRIDAY
+        client.post("/api/session", json={"city": "tiny"})
+
+
+def test_the_loading_session_already_shows_the_local_time(app):
+    st = app.state.fairfare
+    s = st.placeholder_session()
+    assert set(s) == SESSION_KEYS
+    assert s["clock"] == "Fri 18:00" and s["timezone"] == "UTC"
+    assert s["local_start"].startswith("2026-11-20T18:00:00")

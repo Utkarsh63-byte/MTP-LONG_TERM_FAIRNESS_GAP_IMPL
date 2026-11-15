@@ -6,11 +6,9 @@ app hooks ``sync(state)`` and ``explain_candidates(ctx, row)``. Importing this
 module registers them in :mod:`fairfare.algorithms.registry`.
 
 * ``nearest``         the closest free driver, request by request.
-* ``hungarian``       the maximum-total-value matching of each batch.
 * ``ours_hungarian``  FairFare's learned scores solved as one optimal matching
                       (learned values + KM matching, the DiDi KDD 2018 idea).
-* ``nash_hours``      hours-weighted Nash welfare on pay per hour.
-* ``maxmin_rate``     lowest pay per hour among drivers within 25% of the best value.
+* ``nash_hours``      hours-weighted Nash welfare on value per hour.
 
 Matchings reuse the research ``ltf.methods.classical._hungarian``. Pairs that
 may not be matched (infeasible, or not worth anything) get weight 0 there, so
@@ -24,11 +22,8 @@ import numpy as np
 from . import registry as R
 
 EPS = 1e-12
-VALUE_BUDGET = 0.25        # maxmin_rate: give up at most 25% of the best value
-OUT_OF_BUDGET = 1e6        # maxmin_rate: explain() ranks out-of-budget drivers last
 MIN_HOURS_NASH = 0.5       # nash_hours: hours online so far count as at least 30 min
-MIN_HOURS_RATE = 1.0       # maxmin_rate: pay per hour uses at least one hour
-KAPPA_SHARE = 0.10         # nash_hours: kappa = 10% of the fleet's mean pay per hour
+KAPPA_SHARE = 0.10         # nash_hours: kappa = 10% of the fleet's mean value per hour
 
 
 def _empty() -> np.ndarray:
@@ -79,9 +74,6 @@ class _Rule:
         if self._dist is None:
             return None
         return np.asarray(self._dist[ctx.drv_node[cols], ctx.req_o[rows]], float)
-
-    def _hours_so_far(self, ctx, drv: np.ndarray) -> np.ndarray:
-        return np.asarray(ctx.online_so_far, float)[drv] * self.slot_hours
 
     def _rows(self, ctx, row, ci, score, tiebreak=None, extra=None) -> list[dict]:
         """Registry-shaped explanation rows: value = score, no penalty parts."""
@@ -155,38 +147,10 @@ class NearestPolicy(_Rule):
 
 
 # --------------------------------------------------------------------------
-# hungarian
-# --------------------------------------------------------------------------
-class HungarianPolicy(_Rule):
-    """Batch optimal matching: the largest total value for each batch.
-
-    Solves the assignment problem on ``ctx.utility`` (Hungarian / Kuhn-Munkres
-    method) over feasible pairs with positive value. With one request it is the
-    same as taking the highest value; with several it can beat greedy, which
-    may grab one big pairing and block two good ones.
-    """
-
-    name = "Batch optimal matching"
-    score_label = "value of the trip"
-
-    def assign(self, ctx) -> np.ndarray:
-        if ctx.m == 0 or ctx.k == 0:
-            return _empty()
-        u = np.asarray(ctx.utility, float)
-        return _as_pairs(_optimal_matching(u, ctx.feasible & (u > 0.0)))
-
-    def explain_candidates(self, ctx, row: int) -> list[dict]:
-        ci = np.flatnonzero(ctx.feasible[row])
-        if len(ci) == 0:
-            return []
-        return self._rows(ctx, row, ci, np.asarray(ctx.utility[row, ci], float))
-
-
-# --------------------------------------------------------------------------
 # nash_hours
 # --------------------------------------------------------------------------
 class NashHoursPolicy(_Rule):
-    """Hours-weighted Nash welfare on pay per hour.
+    """Hours-weighted Nash welfare on value per hour.
 
     Welfare ``W = sum_j h_j * log(o_j / h_j + kappa)`` with ``o_j`` what driver
     j earned so far, ``h_j`` hours online so far (at least 30 min) and
@@ -263,69 +227,6 @@ class NashHoursPolicy(_Rule):
 
 
 # --------------------------------------------------------------------------
-# maxmin_rate
-# --------------------------------------------------------------------------
-class MaxMinRatePolicy(_Rule):
-    """Max-min pay per hour with a 25% value budget per request.
-
-    Requests in arrival order. For each, the candidates are the free feasible
-    drivers whose value is positive and at least 75% of the best value on
-    offer; among them the one with the lowest pay per hour so far
-    (``o_j / max(h_j, 1 h)``) gets the trip, ties to the higher value. The
-    budget stops it from sending a far-away driver for a near-worthless trip.
-    """
-
-    name = "Max-min value per hour"
-    score_label = ("minus pay per hour so far: lower earners first; drivers more than "
-                   "25% below the best value are not eligible and rank last")
-
-    def _rates(self, ctx, drv) -> tuple[np.ndarray, np.ndarray]:
-        h = self._hours_so_far(ctx, drv)
-        o = np.asarray(ctx.cum_utility, float)[drv]
-        return o / np.maximum(h, MIN_HOURS_RATE), h
-
-    def assign(self, ctx) -> np.ndarray:
-        if ctx.m == 0 or ctx.k == 0:
-            return _empty()
-        gj = np.asarray(ctx.drv_idx)
-        o = np.asarray(ctx.cum_utility, float)[gj].copy()        # local, per column
-        h = np.maximum(self._hours_so_far(ctx, gj), MIN_HOURS_RATE)
-        free = np.ones(ctx.k, bool)
-        pairs = []
-        for i in range(ctx.m):
-            ci = np.flatnonzero(ctx.feasible[i] & free)
-            if len(ci) == 0:
-                continue
-            u = np.asarray(ctx.utility[i, ci], float)
-            best = float(u.max())
-            ok = (u > 0.0) & (u >= (1.0 - VALUE_BUDGET) * best)
-            if not ok.any():
-                continue
-            ci, u = ci[ok], u[ok]
-            rate = o[ci] / h[ci]
-            j = int(ci[np.lexsort((ci, -u, rate))[0]])
-            pairs.append((i, j))
-            free[j] = False
-            o[j] += float(ctx.utility[i, j])
-        return _as_pairs(pairs)
-
-    def explain_candidates(self, ctx, row: int) -> list[dict]:
-        ci = np.flatnonzero(ctx.feasible[row])
-        if len(ci) == 0:
-            return []
-        gj = np.asarray(ctx.drv_idx)[ci]
-        u = np.asarray(ctx.utility[row, ci], float)
-        floor = (1.0 - VALUE_BUDGET) * float(u.max())
-        ok = (u > 0.0) & (u >= floor)
-        rate, h = self._rates(ctx, gj)
-        score = np.where(ok, -rate, -rate - OUT_OF_BUDGET)
-        return self._rows(ctx, row, ci, score, extra={
-            "eligible": ok, "budget_floor": np.full(len(ci), floor),
-            "earned_so_far": np.asarray(ctx.cum_utility, float)[gj],
-            "hours_so_far": h, "rate_so_far": rate})
-
-
-# --------------------------------------------------------------------------
 # ours_hungarian
 # --------------------------------------------------------------------------
 def _momaql_class():
@@ -396,16 +297,8 @@ def _nearest(cfg, scenario, models_dir=None, allow_untrained=False):
     return NearestPolicy(cfg)
 
 
-def _hungarian_rule(cfg, scenario, models_dir=None, allow_untrained=False):
-    return HungarianPolicy(cfg)
-
-
 def _nash_hours(cfg, scenario, models_dir=None, allow_untrained=False):
     return NashHoursPolicy(cfg)
-
-
-def _maxmin_rate(cfg, scenario, models_dir=None, allow_untrained=False):
-    return MaxMinRatePolicy(cfg)
 
 
 def _ours_hungarian(cfg, scenario, models_dir=None, allow_untrained=False):
@@ -415,7 +308,5 @@ def _ours_hungarian(cfg, scenario, models_dir=None, allow_untrained=False):
 
 
 R.register("nearest", _nearest)
-R.register("hungarian", _hungarian_rule)
 R.register("ours_hungarian", _ours_hungarian)
 R.register("nash_hours", _nash_hours)
-R.register("maxmin_rate", _maxmin_rate)

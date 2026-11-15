@@ -9,7 +9,7 @@ Read first: `docs/CONTRACTS.md` sections 0, 3, 4, 8; `backend/fairfare/algorithm
 and `new_policies.py`; the research methods (read-only) `../ltf/methods/*.py`,
 `../ltf/metrics/fairness.py`, `../ltf/utility.py`; results in
 `FairFare/data/results/<city>/methods.csv` and `summary.json` for nyc, chicago,
-bengaluru (12 rules each); trained-model metadata in `FairFare/data/models/<city>/*.json`.
+bengaluru (10 rules each since user test 3); trained-model metadata in `FairFare/data/models/<city>/*.json`.
 For tone and layout you may look at (never modify) `../MTP_Interview_Preparation/`
 (a similar generated guide).
 
@@ -33,10 +33,10 @@ Test first: write `tests/test_handbook.py`, see it fail, then implement.
    utility (paper vs time-aware), variance and the law of total variance
    (within + between), the closed-form marginal change in variance
    (`VarianceTracker.delta_total`), omega scaling, the MOMAQL value table and the
-   TD update with `gamma^k`, greedy vs Hungarian matching (a 3x3 example where they
+   TD update with `gamma^k`, greedy vs optimal (Hungarian) matching (a 3x3 example where they
    differ, solved with scipy), hours-weighted Nash welfare (and why the hours
-   weights matter: without them Nash on rates equals Nash on totals), max-min.
-4. One section per rule (all 12 in `registry.list_algorithms()`): intuition,
+   weights matter: without them Nash on rates equals Nash on totals).
+4. One section per rule (all 10 in `registry.list_algorithms()`): intuition,
    formula, pseudo-code, the worked example's steps (from `build_learn()`),
    strengths, weaknesses, where it comes from, and what the offline results show in
    each city (PT/FT pay-per-hour ratio, between-group variance, total value,

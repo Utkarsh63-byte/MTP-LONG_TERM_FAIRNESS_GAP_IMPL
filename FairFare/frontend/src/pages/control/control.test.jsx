@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { makeMock, renderApp } from '../../test/render';
 import { fmtRate, fmtRatio } from '../../lib/format';
 import Control from '../Control';
@@ -37,38 +37,24 @@ describe('rider-tab rides in the event feed', () => {
   });
 });
 
-describe('Control room switches', () => {
-  test('"Demo focus" shows the session spotlight, explains itself and turns it off and on', async () => {
+describe('Control room top bar', () => {
+  test('no demo switches: every ride competes with the whole fleet', async () => {
     const backend = makeMock();
-    const control = vi.spyOn(backend, 'control');
     renderApp(<Control />, { route: '/control', backend });
     await act(async () => { backend.server.pump(0.2); });
-    const sw = await screen.findByRole('switch', { name: 'Demo focus' });
-    expect(sw).toHaveAccessibleDescription('Rides you book in the Rider tab go first to the demo drivers and drivers open in a Driver tab');
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
-    fireEvent.click(sw);
-    await waitFor(() => expect(control).toHaveBeenCalledWith('spotlight', false));
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'));
-    expect((await backend.session()).spotlight).toBe(false);
-    fireEvent.click(sw);
-    await waitFor(() => expect(control).toHaveBeenLastCalledWith('spotlight', true));
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await screen.findByRole('combobox', { name: 'Rule' });
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/demo focus|never leave a rider waiting/i);
   });
 
-  test('"Never leave a rider waiting" switches the service guarantee', async () => {
+  test("the clock says it started at the city's local time and which day of data it replays", async () => {
     const backend = makeMock();
-    const control = vi.spyOn(backend, 'control');
     renderApp(<Control />, { route: '/control', backend });
     await act(async () => { backend.server.pump(0.2); });
-    const sw = await screen.findByRole('switch', { name: 'Never leave a rider waiting' });
-    expect(sw).toHaveAccessibleDescription(
-      "When the rule would let a ride wait, it goes to the rule's best-ranked free driver in reach; with nobody in reach, a Rider-tab ride's pickup radius grows each minute",
-    );
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
-    fireEvent.click(sw);
-    await waitFor(() => expect(control).toHaveBeenCalledWith('guarantee', false));
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'));
-    expect((await backend.session()).guarantee).toBe(false);
+    const clock = await screen.findByTestId('sim-clock');
+    expect(within(clock).getByLabelText('Simulated clock')).toHaveTextContent('18:00');
+    expect(clock).toHaveTextContent('Replaying Fri 1 Mar 2024');
+    expect(clock).toHaveAttribute('title', "Simulated clock, 10× real time. It started at Bengaluru's local time (Fri 18:00) and replays the trips of Fri 1 Mar 2024, with the days before it already played.");
   });
 });
 
@@ -115,7 +101,7 @@ describe('Control room KPI tiles: value and take-home pay', () => {
   test('a story shows the drivers\' value per hour and what each rule balances', async () => {
     const { backend } = await tiles();
     const scenario = vi.spyOn(backend, 'scenario');
-    fireEvent.click(screen.getByRole('button', { name: /friday 6 pm/i }));
+    fireEvent.click(screen.getByRole('button', { name: /ramesh or suresh/i }));
     const story = await screen.findByTestId('story');
     const d = (await scenario.mock.results[0].value).drivers[0];
     expect(within(story).getAllByText(new RegExp(`value ${fmtRate(d.rate, '₹').replace(/[.$]/g, '\\$&')}`)).length).toBeGreaterThan(0);

@@ -46,15 +46,15 @@ STATUS_NAMES = {OFFLINE: "offline", IDLE: "idle", TO_PICKUP: "to_pickup",
                 ON_TRIP: "on_trip", OFFERED: "offered"}
 RIDE_CODES = {"searching": 0, "offered": 1, "arriving": 2, "on_trip": 3}
 FINAL = ("completed", "cancelled", "expired")
-STORIES = ("friday-6pm", "rush-hour", "mohan-waiting")
+STORIES = ("ramesh-or-suresh", "rush-hour", "mohan-waiting")
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 WEEKDAYS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
                  "Sunday"]
 SHORT_ALGO = {"ours": "FairFare", "kang": "The old rule", "nearest": "The nearest-driver rule",
-              "greedy_eff": "The value-only greedy rule", "hungarian": "Batch optimal matching",
+              "greedy_eff": "The value-only greedy rule",
               "greedy": "The paper's greedy rule", "brp": "Balance Ride-Pooling",
               "ours_hungarian": "FairFare with optimal matching",
-              "nash_hours": "The Nash-welfare rule", "maxmin_rate": "The max-min rule"}
+              "nash_hours": "The Nash-welfare rule"}
 
 # event priorities at equal times
 P_ARRIVAL, P_DROPOFF, P_SLOT, P_DISPATCH, P_PICKUP, P_EXPIRY, P_HISTORY = range(7)
@@ -184,7 +184,6 @@ class LiveEngine:
     dispatch_interval_s = 30
     offer_timeout_s = 15
     patience_s = 900
-    spotlight_fallback_s = 60      # a held rider-tab ride opens to the fleet after this
     min_group_for_ratio = 3        # drivers (>= 2 h online) per group before a PT/FT ratio
     guarantee_after_s = 120        # a waiting background ride then goes to the best free driver
     radius_growth_per_min = 0.5    # a rider-tab ride nobody can reach: +50% radius a minute,
@@ -223,14 +222,10 @@ class LiveEngine:
         self.running = False
         self.traffic = 1.0
         self.surge = 1.0
-        # Spotlight: rider-tab rides are matched among the three demo drivers
-        # first, so the presenter sees the rule choose between Ramesh, Suresh
-        # and Mohan (and a Driver tab actually receives the ride).
-        self.spotlight = True
-        # Service guarantee: a rider-tab ride is never left waiting while a free
-        # driver is within reach, and a background ride waits at most
-        # `guarantee_after_s`. Off = the rule's own "no action" is final.
-        self.guarantee = True
+        # Every ride competes with the whole fleet. The app's service guarantee is
+        # always on, the same for every rule: a rider-tab ride is never left waiting
+        # while a free driver is within reach, and a background ride waits at most
+        # `guarantee_after_s` (see _dispatch_round).
 
         self.persona_ids = [int(v) for v in runtime.persona_ids]
         self._personas = set(self.persona_ids)
@@ -252,10 +247,14 @@ class LiveEngine:
         ts0 = self.tl.ts[0].astype("datetime64[s]").astype(np.int64)
         self._week0 = datetime(1970, 1, 1) + timedelta(seconds=int(ts0))
 
+        # the live clock starts at `exact` (a live session: the city's local time, to
+        # the second); the warm start runs to the slot before it, then time moves on
         if start_t is None:
-            start_slot = int(runtime.demo_start_slot)
+            exact = float(getattr(runtime, "demo_start_t", 0.0)
+                          or runtime.demo_start_slot * self.slot_s)
         else:
-            start_slot = int(float(start_t) // self.slot_s)
+            exact = float(start_t)
+        start_slot = int(exact // self.slot_s)
         self.start_slot = min(max(start_slot, 0), self.T)
         self.start_t = self.start_slot * self.slot_s
         self.t = self.start_t
@@ -274,6 +273,8 @@ class LiveEngine:
         self._next_slot_k = self.start_slot
         self._next_dispatch_k = int(math.ceil(self.start_t / self.dispatch_interval_s))
         self._next_hist_k = int(self.start_t // self.history_every_s) + 1
+        if min(exact, self.t_end) > self.t:
+            self.step(min(exact, self.t_end) - self.t)
 
     # ==================================================================
     # set-up
@@ -620,64 +621,36 @@ class LiveEngine:
             raise BadRequest("Traffic must be between 0.25 and 4 (1 = normal).")
         self.traffic = x
 
-    def set_spotlight(self, on) -> None:
-        """Rider-tab rides go to the demo drivers first (True) or to the whole fleet."""
-        if not isinstance(on, (bool, np.bool_)):
-            raise BadRequest("Spotlight must be true or false.")
-        self.spotlight = bool(on)
-
-    def set_guarantee(self, on) -> None:
-        """Never leave a rider waiting while a driver is free within reach (True)."""
-        if not isinstance(on, (bool, np.bool_)):
-            raise BadRequest("The service guarantee must be true or false.")
-        self.guarantee = bool(on)
-
-    def _focus_ids(self) -> list[int]:
-        """Drivers the presenter can watch: the personas and any driver open in a
-        Driver tab. Demo focus sends rider-tab rides to them first."""
-        return sorted(set(self.persona_ids) | {int(v) for v in np.flatnonzero(self.manual)})
-
     def _radius(self, ride: Ride) -> float:
         """Pickup radius for a ride: the city's, growing for a rider-tab ride that
         nobody can reach (+50% a minute, at most twice the city's)."""
         base = float(self.max_pickup_km)
-        if not (ride.manual and self.guarantee):
+        if not ride.manual:
             return base
         minutes = int(max(0.0, self.t - ride.requested_at) // 60)
         return base * min(self.radius_max_factor, 1.0 + self.radius_growth_per_min * minutes)
 
     def _guarantee_reason(self, ride: Ride) -> str | None:
-        if not self.guarantee:
-            return None
+        """Why the service guarantee serves a ride the rule left waiting, if it does."""
         if ride.manual or self.t - ride.requested_at >= self.guarantee_after_s - 1e-9:
             return "guarantee"
         return None
 
-    def _focus_reach(self, ride: Ride) -> list[int]:
-        """Online focus drivers who can reach this ride (free now or after a trip).
-
-        A busy driver's ``node`` is where their trip ends, so it is where they will
-        be free.
-        """
-        dist = self.graph.dist
-        r = self._radius(ride)
-        return [v for v in self._focus_ids()
-                if self.status[v] != OFFLINE and self._should_be_online(v)
-                and float(dist[int(self.node[v]), ride.o]) <= r]
-
-    def _spotlight_reachable(self, ride: Ride) -> bool:
-        """Hold a demo-focus ride only while some focus driver can reach it."""
-        return bool(self._focus_reach(ride))
-
     def suggested_pickup(self) -> dict | None:
-        """The Rider tab's default pickup: the place most demo drivers can reach.
+        """The Rider tab's default pickup.
 
-        Ties go to the place nearest (straight line) to all of them, so all three
-        usually compete for the presenter's first ride.
+        Next to the drivers open in a Driver tab (the free ones first), else where
+        most demo drivers can reach. Among the places most of them can reach, the
+        one nearest (straight line) to all of them. Only a suggestion: the ride
+        then competes with the whole fleet like any other.
         """
         if not self.places:
             return None
-        vs = [v for v in self.persona_ids if self.status[v] != OFFLINE] or self.persona_ids
+        manual = [int(v) for v in np.flatnonzero(self.manual)]
+        vs = ([v for v in manual if self.status[v] == IDLE]
+              or [v for v in manual if self.status[v] != OFFLINE]
+              or [v for v in self.persona_ids if self.status[v] != OFFLINE]
+              or list(self.persona_ids))
         if not vs:
             pl = self.places[0]
             return self._latlon((pl["lat"], pl["lon"]), pl["name"])
@@ -1105,34 +1078,14 @@ class LiveEngine:
         return out
 
     def _dispatch(self) -> None:
-        """One round: spotlight rides among the demo drivers, then everyone else.
-
-        With the spotlight on, a rider-tab ride is matched only among the idle
-        demo drivers for its first ``spotlight_fallback_s`` seconds (and held
-        back from the fleet meanwhile); after that it competes like any ride.
-        """
+        """One round: every waiting ride, every free driver, one call to the rule."""
         if not self._waiting or not (self.status == IDLE).any():
             return
-        p = self._profile_now()
-        held: set[int] = set()
-        focus = self._focus_ids()
-        if self.spotlight and focus:
-            spot = [r for r in self._waiting.values()
-                    if r.manual and self.t - r.requested_at < self.spotlight_fallback_s]
-            if spot:
-                spot.sort(key=lambda r: (r.requested_at, r.id))
-                pcols = np.array([v for v in focus if self.status[v] == IDLE], np.int64)
-                if len(pcols):
-                    self._dispatch_round(spot, pcols, p, spotlight=True)
-                held = {r.id for r in spot
-                        if r.id in self._waiting and self._spotlight_reachable(r)}
-        rows = sorted((r for r in self._waiting.values() if r.id not in held),
-                      key=lambda r: (r.requested_at, r.id))
+        rows = sorted(self._waiting.values(), key=lambda r: (r.requested_at, r.id))
         cols = np.flatnonzero(self.status == IDLE)
-        if rows and len(cols):
-            self._dispatch_round(rows, cols, p, spotlight=False)
+        self._dispatch_round(rows, cols, self._profile_now())
 
-    def _dispatch_round(self, rows: list, cols: np.ndarray, p: int, spotlight: bool) -> None:
+    def _dispatch_round(self, rows: list, cols: np.ndarray, p: int) -> None:
         ctx, state, hours = self._context(rows, cols, p)
         registry.resync(self.policy, state)
         expl = [registry.explain(self.policy, ctx, r) for r in range(ctx.m)]
@@ -1142,16 +1095,17 @@ class LiveEngine:
             self.policy.observe(ctx, np.asarray(raw, np.int64).reshape(-1, 2))
         # A rule may "take no action" when every score is <= 0 (the research MDP's
         # no-op). In a live service that leaves a rider waiting next to free
-        # drivers, so: demo-focus rides, rider-tab rides and background rides that
-        # waited `guarantee_after_s` go to the rule's best-ranked free driver in
-        # reach (one whose trip pays first), and the decision says why.
+        # drivers, so the app's service guarantee steps in, the same for every rule:
+        # rider-tab rides at once and background rides that waited
+        # `guarantee_after_s` go to the rule's best-ranked free driver in reach (one
+        # whose trip pays first), and the decision says why.
         forced: dict[int, str] = {}
         used_r = {r for r, _ in pairs}
         used_c = {c for _, c in pairs}
         for r in range(ctx.m):
             if r in used_r:
                 continue
-            why = "focus" if spotlight else self._guarantee_reason(rows[r])
+            why = self._guarantee_reason(rows[r])
             if why is None:
                 continue
             j = self._forced_pick(expl[r], used_c, ctx, r)
@@ -1171,8 +1125,7 @@ class LiveEngine:
             cf = None if counter is None else (self.shadow_id, counter[0].get(r, []),
                                                counter[1].get(r))
             dec = self._build_decision(ride, self.algo_id, expl[r], v, ctx, r, state, hours,
-                                       p, cf, taken - {v}, nodes, spotlight=spotlight,
-                                       forced=forced.get(r))
+                                       p, cf, taken - {v}, nodes, forced=forced.get(r))
             if self.manual[v]:
                 self._make_offer(ride, v, dec["id"], p)
             else:
@@ -1198,7 +1151,7 @@ class LiveEngine:
 
     @staticmethod
     def _forced_pick(cands: list, used_c: set, ctx, r: int):
-        """Spotlight fallback: the rule's best-ranked free demo driver for whom the
+        """Service guarantee: the rule's best-ranked free driver in reach for whom the
         trip still pays (money value > 0), else its best-ranked one."""
         ranked = [c for c in cands                  # explain rows come best first
                   if int(c["driver_col"]) not in used_c and ctx.feasible[r, int(c["driver_col"])]]
@@ -1455,7 +1408,7 @@ class LiveEngine:
 
     def _build_decision(self, ride: Ride, algo_id: str, rows: list, chosen, ctx, row: int,
                         state, hours, p: int, counter=None, taken=frozenset(),
-                        nodes=None, spotlight: bool = False, forced: str | None = None) -> dict:
+                        nodes=None, forced: str | None = None) -> dict:
         """Record one decision; `nodes` is the driver zones before this round moved anyone."""
         nodes = self.node.copy() if nodes is None else nodes
         did = self._next_decision_id
@@ -1476,16 +1429,12 @@ class LiveEngine:
                "candidates": self._candidates(rows, chosen, o, p, state, hours, nodes),
                "counterfactual": cf,
                "explanation": self._explanation(algo_id, rows, chosen, o, state, hours,
-                                                nodes, taken),
-               "spotlight": bool(spotlight)}
+                                                nodes, taken)}
         if forced:
             label = self._algo_label(algo_id)
             if label.startswith("The "):                 # "the old rule", but "FairFare"
                 label = "t" + label[1:]
-            if forced == "focus":
-                why = ("it goes to the best-ranked of the drivers you are watching "
-                       "(demo focus)")
-            elif ride.manual:
+            if ride.manual:
                 why = ("a rider is never left waiting while a driver is free within reach, "
                        "so it goes to the best-ranked one")
             else:
@@ -1529,6 +1478,8 @@ class LiveEngine:
         rv = int(r["driver_id"])
         rname = short_name(self.names[rv])
         me, them = first_name(name), first_name(rname)
+        if me == them:                    # two drivers called Omar: keep the initials
+            me, them = name, rname
         km_c = float(self.graph.dist[int(nodes[chosen]), o])
         km_r = float(self.graph.dist[int(nodes[rv]), o])
         rphrase = self._rate_phrase(rv, state, hours).replace("who makes ", "").replace(
@@ -1551,9 +1502,6 @@ class LiveEngine:
             if algo_id == "nearest":
                 return (f"{lead} because {me} is closer to the pickup ({km_c:.1f} km "
                         f"against {km_r:.1f} km).")
-            if algo_id == "maxmin_rate":
-                return (f"{lead} because {me} has the lowest value per hour among the drivers "
-                        f"within 25% of the best trip value.")
             if algo_id == "nash_hours":
                 return (f"{lead} because the trip adds more hours-weighted Nash welfare with "
                         f"{me} ({c['score']:.3f} against {r['score']:.3f}).")
@@ -1645,13 +1593,7 @@ class LiveEngine:
         elif st in ("searching", "offered", "completed"):
             route = self._trip_path(ride).coords()
         show_driver = v >= 0 and st in ("arriving", "on_trip", "completed")
-        among = None
-        if (st in ("searching", "offered") and ride.manual and self.spotlight
-                and self.t - ride.requested_at < self.spotlight_fallback_s):
-            reach = self._focus_reach(ride)
-            among = [self.names[x] for x in reach] or None
         return {"id": ride.id, "status": st, "manual": ride.manual,
-                "searching_among": among,
                 "dropoff_outside_km": _num(ride.outside_km, 2),
                 "rider_name": ride.rider_name,
                 "pickup": self._latlon(ride.pickup, ride.pickup_name),
@@ -1726,12 +1668,24 @@ class LiveEngine:
                 "t": _num(self.t, 1), "clock": self.clock_str(), "sim_iso": self._iso(),
                 "currency": self.currency, "traffic": self.traffic, "surge": self.surge,
                 "persona_ids": list(self.persona_ids),
-                "demo_start_t": int(rt.demo_start_slot * self.slot_s), "n_drivers": self.n,
+                "demo_start_t": _num(getattr(rt, "demo_start_t", 0.0)
+                                     or rt.demo_start_slot * self.slot_s, 1),
+                "n_drivers": self.n,
                 "dispatch_interval_s": self.dispatch_interval_s,
                 "offer_timeout_s": self.offer_timeout_s,
-                "spotlight": self.spotlight, "suggested_pickup": self.suggested_pickup(),
-                "guarantee": self.guarantee, "focus_ids": self._focus_ids(),
-                "driver_share": self.driver_share}
+                "suggested_pickup": self.suggested_pickup(),
+                "driver_share": self.driver_share, **self._time_info()}
+
+    def _time_info(self) -> dict:
+        """Which local time the session started at and which days of data it replays."""
+        rt = self.rt
+        win = getattr(rt, "window", None)
+        if win is not None:
+            return {"timezone": win.timezone, "local_start": win.local,
+                    "data_window": [win.start, win.end]}
+        last = self._week0 + timedelta(seconds=self.T * self.slot_s)
+        return {"timezone": str(rt.meta.get("timezone") or "UTC"), "local_start": None,
+                "data_window": [self._week0.date().isoformat(), last.date().isoformat()]}
 
     # ------------------------------------------------------------------
     def _rate_stats(self, cum, hours) -> dict:
@@ -1904,7 +1858,7 @@ class LiveEngine:
         if len(self.persona_ids) < 3:
             raise Conflict("This session has no demo personas, so the stories cannot run.")
         self._run_until(self.t)          # events due right now (e.g. a shift change) first
-        return {"friday-6pm": self._story_friday, "rush-hour": self._story_rush,
+        return {"ramesh-or-suresh": self._story_choice, "rush-hour": self._story_rush,
                 "mohan-waiting": self._story_mohan}[name]()
 
     def _story_policy(self, algo: str):
@@ -2018,7 +1972,7 @@ class LiveEngine:
         return (f"{nm} is {g}: {h:.1f} hours online this week, {self._money(e)} of trip "
                 f"value, {rate}.")
 
-    def _story_friday(self) -> dict:
+    def _story_choice(self) -> dict:
         ramesh, suresh = self.persona_ids[0], self.persona_ids[1]
         free = [v for v in (ramesh, suresh) if self.status[v] == IDLE]
         focus = free or [ramesh, suresh]
@@ -2041,7 +1995,7 @@ class LiveEngine:
                      f"The old rule, which evens out weekly totals, sends "
                      f"{self._choice_text(kang_v, state, hours)}; FairFare, which evens out "
                      f"value per hour, sends {self._choice_text(ours_v, state, hours)}."] + notes
-        return self._story_dict("friday-6pm", title, sentences, ride,
+        return self._story_dict("ramesh-or-suresh", title, sentences, ride,
                                 [self._story_driver(v, ride.o, state, hours) for v in featured],
                                 decisions)
 
@@ -2100,8 +2054,12 @@ class LiveEngine:
         st = int(self.status[mohan])
         if st == IDLE:
             idle = max(0.0, (self.t - float(self.idle_since[mohan])) / 60.0)
-            first = (f"{nm} has been waiting {idle:.0f} minutes for a ride in "
-                     f"{self.zone_names[zone]}, a quiet part of town, on {rate}.")
+            if idle < 1.0:                # a session starts him on a fresh shift
+                first = (f"{nm} has just started a shift in {self.zone_names[zone]}, a quiet "
+                         f"part of town, on {rate}.")
+            else:
+                first = (f"{nm} has been waiting {idle:.0f} minutes for a ride in "
+                         f"{self.zone_names[zone]}, a quiet part of town, on {rate}.")
         elif st == OFFLINE:
             today = max(0.0, float(self.online_seconds()[mohan] - self.day_online0[mohan]))
             first = (f"{nm} is offline right now after {today / 60:.0f} minutes online today, "

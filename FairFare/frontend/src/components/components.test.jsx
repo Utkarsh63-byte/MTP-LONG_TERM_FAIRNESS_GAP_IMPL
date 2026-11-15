@@ -91,17 +91,10 @@ describe('DecisionView', () => {
     expect(screen.getByText(/No other driver was in reach/)).toBeInTheDocument();
   });
 
-  test('a demo-focus decision has a badge and says who competed', () => {
+  test('no decision is marked as a demo-focus decision, even from an older server', () => {
     render(<DecisionView decision={{ ...decision, spotlight: true }} currency="₹" />);
-    expect(screen.getByText('Demo focus')).toBeInTheDocument();
-    expect(screen.getByText('Only the demo drivers and drivers open in a Driver tab competed for this ride')).toBeInTheDocument();
-    expect(screen.queryByText(/spotlight/i)).not.toBeInTheDocument();
-  });
-
-  test('an ordinary decision has neither', () => {
-    render(<DecisionView decision={{ ...decision, spotlight: false }} currency="₹" />);
     expect(screen.queryByText('Demo focus')).not.toBeInTheDocument();
-    expect(screen.queryByText(/competed for this ride/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/competed for this ride|spotlight/i)).not.toBeInTheDocument();
   });
 });
 

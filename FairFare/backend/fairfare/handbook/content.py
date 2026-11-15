@@ -32,7 +32,7 @@ __all__ = ["build_content", "fmt_metric", "choice_sentence", "Doc", "block_text"
 
 TITLE = "FairFare Algorithm Handbook"
 FAMILY_COLOR = {"apps": "#94A3B8", "paper": "#60A5FA", "yours": "#10B981", "new": "#A78BFA"}
-VALUE_RULES = ("nearest", "greedy_eff", "hungarian")
+VALUE_RULES = ("nearest", "greedy_eff")
 TOTALS_RULES = ("greedy", "reassign", "laf", "brp", "kang")
 WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
          9: "nine", 10: "ten", 11: "eleven", 12: "twelve"}
@@ -245,15 +245,9 @@ def _problem(doc: Doc, S, E: dict) -> None:
     rate = {ch[a] for a in ("ours", "ours_hungarian", "nash_hours")}
     if len(tot_val) == 1 and len(rate) == 1 and tot_val != rate:
         x, y = next(iter(tot_val)), next(iter(rate))
-        mm = E["maxmin"]
-        tail = ""
-        if ch["maxmin_rate"] == x:
-            elig = [r["name"] for r in mm["rows"] if r["eligible"]]
-            tail = (f" {S.algo('maxmin_rate')['name']} also looks at pay per hour, but its "
-                    f"{pct(mm['budget'])} value budget leaves only {join_and(elig)}.")
         doc.p(f"That split is the thesis in one picture. Every rule that only chases value, or "
               f"is fair on weekly totals, sends {x}. The rules that measure pay per hour and "
-              f"weight it by hours send {y}.{tail}")
+              f"weight it by hours send {y}.")
     doc.bullets(sit["notes"])
     if moh["idle_hours"] > 0:
         doc.p(f"Keep {moh['name']} in mind for Gap 2: he was online {hrs(moh['hours_week'])} but "
@@ -402,7 +396,7 @@ def _results(doc: Doc, S) -> None:
             "have a large between-group variance if the in-between drivers are far from both.")
     rows = []
     for c in cities:
-        for algo in ("kang", "ours", "nash_hours", "maxmin_rate"):
+        for algo in ("kang", "ours", "nash_hours"):
             gm = _group_means(S, c, algo) if algo in c.rows else None
             if gm is None:
                 continue

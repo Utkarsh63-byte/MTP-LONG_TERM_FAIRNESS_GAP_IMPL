@@ -3,19 +3,22 @@
 // the Decision screens have honest-looking numbers, but they are simple
 // formulas, not the trained policies. score = value - pay - access + future.
 
+// the same ten rules, names, families and words as backend/fairfare/algorithms/registry.py
+const TOTALS = 'equal weekly totals';
+const PER_HOUR = 'equal value per hour (within and between groups) and equal busy share';
+const GREEDY = 'greedy, best pair first';
+const OPTIMAL = 'optimal matching per batch';
 export const ALGORITHMS = [
-  { id: 'nearest', name: 'Nearest driver', family: 'apps', short: 'Sends the closest free driver. How most ride apps started.', gaps: [], model: null },
-  { id: 'greedy_eff', name: 'Greedy, value only', family: 'apps', short: 'Takes the pairings worth the most right now, one by one. No fairness at all.', gaps: [], model: null },
-  { id: 'hungarian', name: 'Batch optimal matching', family: 'apps', short: 'Solves the best total matching for each batch of requests (Hungarian method).', gaps: [], model: null },
-  { id: 'greedy', name: "Greedy with the paper's fairness", family: 'paper', short: "Value minus a penalty for making weekly totals unequal (the paper's Greedy baseline).", gaps: [], model: null },
-  { id: 'reassign', name: 'REASSIGN (Lesmana et al. 2019)', family: 'paper', short: 'Best matching first, then moves trips to poorer drivers within a 15% value budget.', gaps: [], model: null },
-  { id: 'laf', name: 'LAF (Shi et al. 2021)', family: 'paper', short: 'Adds a fairness penalty to every pairing, then solves the matching optimally.', gaps: [], model: null },
-  { id: 'brp', name: 'Balance Ride-Pooling (Raman et al. 2021)', family: 'paper', short: 'Learned value table with fairness on weekly totals, but no view of future demand.', gaps: [], model: 'brp' },
-  { id: 'kang', name: 'Old rule: Kang et al. 2024 (equal weekly totals)', family: 'paper', short: 'Learned values plus forecast demand; fair means equal weekly totals.', gaps: [], model: 'kang' },
-  { id: 'ours', name: 'FairFare (hours-aware fairness)', family: 'yours', short: 'Fair means equal value per hour (trip worth minus the empty drive), within and between groups, plus a fair share of work; trip worth knows traffic.', gaps: ['1a', '1b', '2'], model: 'ours' },
-  { id: 'ours_hungarian', name: 'FairFare + optimal matching', family: 'new', short: "FairFare's scores, solved as one optimal matching per batch.", gaps: ['1a', '1b', '2'], model: 'ours' },
-  { id: 'nash_hours', name: 'Hours-weighted Nash welfare', family: 'new', short: 'Maximises the hours-weighted sum of log value per hour: drivers with the least value per hour gain the most.', gaps: ['1b'], model: null },
-  { id: 'maxmin_rate', name: 'Max-min value per hour', family: 'new', short: 'Among near-best drivers (within 25% of the best value) picks the lowest value per hour.', gaps: ['1b'], model: null },
+  { id: 'nearest', name: 'Nearest driver', family: 'apps', short: 'Sends the closest free driver. How most ride apps started.', gaps: [], model: null, fair_means: 'nothing (distance only)', matching: 'request by request' },
+  { id: 'greedy_eff', name: 'Greedy, value only', family: 'apps', short: 'Takes the pairings worth the most right now, one by one. No fairness at all.', gaps: [], model: null, fair_means: 'nothing (value only)', matching: GREEDY },
+  { id: 'greedy', name: "Greedy with the paper's fairness", family: 'paper', short: "Value minus a penalty for making weekly totals unequal (the paper's Greedy baseline).", gaps: [], model: null, fair_means: TOTALS, matching: GREEDY },
+  { id: 'reassign', name: 'REASSIGN (Lesmana et al. 2019)', family: 'paper', short: 'Best matching first, then moves trips to poorer drivers within a 15% value budget.', gaps: [], model: null, fair_means: TOTALS, matching: 'optimal matching, then bounded moves' },
+  { id: 'laf', name: 'LAF (Shi et al. 2021)', family: 'paper', short: 'Adds a fairness penalty to every pairing, then solves the matching optimally.', gaps: [], model: null, fair_means: TOTALS, matching: 'optimal matching on re-weighted pairs' },
+  { id: 'brp', name: 'Balance Ride-Pooling (Raman et al. 2021)', family: 'paper', short: 'Learned value table with fairness on weekly totals, but no view of future demand.', gaps: [], model: 'brp', fair_means: TOTALS, matching: GREEDY },
+  { id: 'kang', name: 'Old rule: Kang et al. 2024 (equal weekly totals)', family: 'paper', short: 'Learned values plus forecast demand; fair means equal weekly totals.', gaps: [], model: 'kang', fair_means: TOTALS, matching: GREEDY },
+  { id: 'ours', name: 'FairFare (hours-aware fairness)', family: 'yours', short: 'Fair means equal value per hour (trip worth minus the empty drive), within and between groups, plus a fair share of work; trip worth knows traffic.', gaps: ['1a', '1b', '2'], model: 'ours', fair_means: PER_HOUR, matching: GREEDY },
+  { id: 'ours_hungarian', name: 'FairFare + optimal matching', family: 'new', short: "FairFare's scores, solved as one optimal matching per batch.", gaps: ['1a', '1b', '2'], model: 'ours', fair_means: PER_HOUR, matching: OPTIMAL },
+  { id: 'nash_hours', name: 'Hours-weighted Nash welfare', family: 'new', short: 'Maximises the hours-weighted sum of log value per hour: drivers with the least value per hour gain the most.', gaps: ['1b'], model: null, fair_means: 'hours-weighted Nash welfare on value per hour', matching: OPTIMAL },
 ];
 export const ALGO_BY_ID = Object.fromEntries(ALGORITHMS.map((a) => [a.id, a]));
 
@@ -25,7 +28,6 @@ export const ALGO_BY_ID = Object.fromEntries(ALGORITHMS.map((a) => [a.id, a]));
 export const PROFILE = {
   nearest: { ratio: 1.31, pay: 1.22, value: 0.931, within: 1.18, gini: 0.19, util: 0.031, idle: 4, service: 0.93 },
   greedy_eff: { ratio: 1.27, pay: 1.2, value: 1.0, within: 1.15, gini: 0.18, util: 0.029, idle: 5, service: 0.95 },
-  hungarian: { ratio: 1.29, pay: 1.21, value: 1.012, within: 1.16, gini: 0.18, util: 0.028, idle: 5, service: 0.96 },
   greedy: { ratio: 1.42, pay: 1.3, value: 0.985, within: 0.96, gini: 0.16, util: 0.027, idle: 2, service: 0.95 },
   reassign: { ratio: 1.36, pay: 1.26, value: 0.991, within: 1.0, gini: 0.16, util: 0.027, idle: 3, service: 0.95 },
   laf: { ratio: 1.47, pay: 1.33, value: 0.994, within: 0.92, gini: 0.15, util: 0.026, idle: 2, service: 0.95 },
@@ -34,13 +36,11 @@ export const PROFILE = {
   ours: { ratio: 0.97, pay: 1.03, value: 0.984, within: 0.62, gini: 0.09, util: 0.012, idle: 1, service: 0.95 },
   ours_hungarian: { ratio: 0.99, pay: 1.04, value: 0.992, within: 0.64, gini: 0.09, util: 0.012, idle: 1, service: 0.96 },
   nash_hours: { ratio: 1.03, pay: 1.06, value: 0.962, within: 0.7, gini: 0.1, util: 0.015, idle: 1, service: 0.94 },
-  maxmin_rate: { ratio: 1.01, pay: 1.05, value: 0.948, within: 0.58, gini: 0.08, util: 0.016, idle: 0, service: 0.93 },
 };
 
 const RULES = {
   nearest: { kind: 'nearest' },
   greedy_eff: { kind: 'value' },
-  hungarian: { kind: 'value' },
   greedy: { kind: 'total', k: 1.0 },
   reassign: { kind: 'total', k: 0.6 },
   laf: { kind: 'total', k: 0.8, future: true },
@@ -49,7 +49,6 @@ const RULES = {
   ours: { kind: 'rate', k: 1.0, kb: 1.0, access: 1.0, future: true },
   ours_hungarian: { kind: 'rate', k: 1.0, kb: 1.0, access: 1.0, future: true },
   nash_hours: { kind: 'nash' },
-  maxmin_rate: { kind: 'maxmin' },
 };
 
 export const ruleKind = (id) => (RULES[id] ?? RULES.ours).kind;
@@ -57,10 +56,9 @@ export const ruleKind = (id) => (RULES[id] ?? RULES.ours).kind;
 // how the server names a rule inside a sentence (SHORT_ALGO in engine/live.py)
 const SHORT = {
   ours: 'FairFare', kang: 'The old rule', nearest: 'The nearest-driver rule',
-  greedy_eff: 'The value-only greedy rule', hungarian: 'Batch optimal matching',
+  greedy_eff: 'The value-only greedy rule',
   greedy: "The paper's greedy rule", brp: 'Balance Ride-Pooling',
   ours_hungarian: 'FairFare with optimal matching', nash_hours: 'The Nash-welfare rule',
-  maxmin_rate: 'The max-min rule',
 };
 
 /** "FairFare", "The old rule", "REASSIGN"; `mid` lowers "The" for the middle of a sentence. */
@@ -112,9 +110,6 @@ export function scoreCandidates(algoId, req, cands, fleet, farePerKm = 20) {
         pay = u - gain;
         break;
       }
-      case 'maxmin':
-        pay = uq * clamp((rate - fleet.rate) / Math.max(fleet.rate, 1), -0.5, 0.9) * 0.8;
-        break;
       default:
         break;
     }

@@ -8,6 +8,11 @@ from fairfare.algorithms import registry as R
 from fairfare.sim import adapter as A
 
 RESEARCH_IDS = ["greedy_eff", "greedy", "reassign", "laf", "brp", "kang", "ours"]
+# the app's ten rules, in display order, with their families (user test 3)
+TEN_RULES = [("nearest", "apps"), ("greedy_eff", "apps"),
+             ("greedy", "paper"), ("reassign", "paper"), ("laf", "paper"), ("brp", "paper"),
+             ("kang", "paper"), ("ours", "yours"),
+             ("ours_hungarian", "new"), ("nash_hours", "new")]
 
 
 @pytest.fixture(scope="module")
@@ -24,6 +29,27 @@ def test_registry_lists_every_contract_algorithm():
     fams = {a["id"]: a["family"] for a in R.list_algorithms()}
     assert fams["kang"] == "paper" and fams["ours"] == "yours"
     assert fams["greedy_eff"] == "apps"
+
+
+def test_the_app_has_exactly_the_ten_rules_in_order():
+    algos = R.list_algorithms()
+    assert [(a["id"], a["family"]) for a in algos] == TEN_RULES
+    assert all(a["available"] for a in algos)
+    for gone in ("hungarian", "maxmin_rate"):
+        with pytest.raises(KeyError):
+            R.get_spec(gone)
+        with pytest.raises(KeyError):
+            R.make_policy(gone, None, None)
+
+
+def test_every_rule_says_what_fair_means_and_how_it_matches():
+    for a in R.list_algorithms():
+        assert isinstance(a["fair_means"], str) and a["fair_means"], a["id"]
+        assert isinstance(a["matching"], str) and a["matching"], a["id"]
+    by = {a["id"]: a for a in R.list_algorithms()}
+    assert "weekly totals" in by["kang"]["fair_means"]
+    assert "per hour" in by["ours"]["fair_means"]
+    assert by["ours_hungarian"]["matching"] == "optimal matching per batch"
 
 
 @pytest.mark.parametrize("algo", RESEARCH_IDS)

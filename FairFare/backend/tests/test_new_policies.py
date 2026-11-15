@@ -1,8 +1,8 @@
 """Phase 2 - new allocation rules (docs/specs/algorithms.md, section 1).
 
-nearest, hungarian, ours_hungarian, nash_hours, maxmin_rate: registered, run in
-the research Environment, propose only feasible one-to-one pairs, and their
-explanations add up.
+nearest, ours_hungarian, nash_hours: registered, run in the research
+Environment, propose only feasible one-to-one pairs, and their explanations add
+up. The shared optimal-matching helper is checked against scipy and greedy.
 """
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from fairfare.algorithms import new_policies as NP
 from fairfare.algorithms import registry as R
 from fairfare.sim import adapter as A
 
-NEW_IDS = ["nearest", "hungarian", "ours_hungarian", "nash_hours", "maxmin_rate"]
+NEW_IDS = ["nearest", "ours_hungarian", "nash_hours"]
 PARTS = ("driver_col", "driver_id", "value", "pay_penalty", "pay_within", "pay_between",
          "access_penalty", "future", "score", "occupancy_slots", "group")
 
@@ -210,14 +211,22 @@ def test_nearest_breaks_distance_ties_by_value_and_serves_in_arrival_order(world
 
 
 # --------------------------------------------------------------------------
-# hungarian
+# the shared optimal matching (used by ours_hungarian and nash_hours)
 # --------------------------------------------------------------------------
-def test_hungarian_beats_or_ties_greedy_on_random_batches(world):
+def best_total(w, allowed):
+    """Independent oracle: scipy's assignment solver on the allowed positive pairs."""
+    from scipy.optimize import linear_sum_assignment
+
+    W = np.where(allowed & (w > 0), w, 0.0)
+    ri, ci = linear_sum_assignment(W, maximize=True)
+    return float(W[ri, ci].sum())
+
+
+def test_optimal_matching_is_the_best_total_and_beats_or_ties_greedy(world):
     from ltf.methods.greedy import make_efficiency_only
 
     rng = np.random.default_rng(0)
     sc = toy_scenario(world.cfg, 9)
-    hung = R.make_policy("hungarian", world.cfg, sc)
     greedy = make_efficiency_only(world.cfg)
     strictly_better = 0
     for _ in range(200):
@@ -225,23 +234,24 @@ def test_hungarian_beats_or_ties_greedy_on_random_batches(world):
         u = rng.normal(5.0, 6.0, (m, k))
         feas = rng.random((m, k)) < 0.6
         ctx = make_ctx(u, feas, n=9)
-        hung.reset(sc)
         greedy.reset(sc)
-        ph, pg = hung.assign(ctx), greedy.assign(ctx)
-        check_pairs(ctx, ph)
-        assert all(u[i, j] > 0 for i, j in ph)
-        assert total(u, ph) >= total(u, pg) - 1e-9
-        strictly_better += total(u, ph) > total(u, pg) + 1e-9
+        po = np.asarray(NP._optimal_matching(u, feas), np.int64).reshape(-1, 2)
+        pg = greedy.assign(ctx)
+        check_pairs(ctx, po)
+        assert all(u[i, j] > 0 for i, j in po)
+        assert total(u, po) == pytest.approx(best_total(u, feas), abs=1e-9)
+        assert total(u, po) >= total(u, pg) - 1e-9
+        strictly_better += total(u, po) > total(u, pg) + 1e-9
     assert strictly_better > 0                 # the comparison is not vacuous
 
 
-def test_hungarian_finds_the_better_matching(world):
-    sc = toy_scenario(world.cfg, 2)
-    pol = R.make_policy("hungarian", world.cfg, sc)
-    pol.reset(sc)
+def test_optimal_matching_finds_the_better_pairing():
     u = np.array([[10.0, 8.0], [7.0, 1.0]])
-    pairs = pol.assign(make_ctx(u))
-    assert sorted(map(tuple, pairs.tolist())) == [(0, 1), (1, 0)]   # 15 > 10 + 1
+    pairs = NP._optimal_matching(u, np.ones(u.shape, bool))
+    assert sorted(map(tuple, pairs)) == [(0, 1), (1, 0)]            # 15 > 10 + 1
+    # nothing worth anything, or nothing allowed: no pairs
+    assert NP._optimal_matching(np.array([[-1.0, 0.0]]), np.ones((1, 2), bool)) == []
+    assert NP._optimal_matching(u, np.zeros(u.shape, bool)) == []
 
 
 # --------------------------------------------------------------------------
@@ -346,9 +356,7 @@ def test_nash_hours_prefers_the_lower_rate_driver(world):
 def test_nash_hours_maximises_value_when_rates_are_equal(world):
     sc = toy_scenario(world.cfg, 6)
     pol = R.make_policy("nash_hours", world.cfg, sc)
-    hung = R.make_policy("hungarian", world.cfg, sc)
     pol.reset(sc)
-    hung.reset(sc)
     # every driver earns 100 per hour, over different hours
     slots = np.array([480, 120, 240, 96, 600, 360])
     cum = 100.0 * slots / 12.0
@@ -361,9 +369,9 @@ def test_nash_hours_maximises_value_when_rates_are_equal(world):
         u = rng.uniform(1.0, 20.0, (m, k))
         feas = rng.random((m, k)) < 0.7
         ctx = make_ctx(u, feas, drv_idx=np.arange(k), cum=cum, online_so_far=slots, n=6)
-        pn, ph = pol.assign(ctx), hung.assign(ctx)
+        pn = pol.assign(ctx)
         check_pairs(ctx, pn)
-        assert total(u, pn) >= total(u, ph) * (1 - 1e-3) - 1e-9
+        assert total(u, pn) >= best_total(u, feas) * (1 - 1e-3) - 1e-9
 
 
 def test_nash_hours_never_assigns_non_positive_value(world):
@@ -379,46 +387,7 @@ def test_nash_hours_never_assigns_non_positive_value(world):
     assert all(np.isfinite(r["score"]) for r in R.explain(pol, ctx, 0))
 
 
-# --------------------------------------------------------------------------
-# maxmin_rate
-# --------------------------------------------------------------------------
-def test_maxmin_rate_respects_the_value_budget(world):
-    sc = toy_scenario(world.cfg, 3)
-    pol = R.make_policy("maxmin_rate", world.cfg, sc)
-    pol.reset(sc)
-    # best value 10 -> floor 7.5. Driver 2 has the lowest rate but only 7.4.
-    u = np.array([[10.0, 7.6, 7.4]])
-    ctx = make_ctx(u, cum=[3000.0, 1000.0, 100.0], online_so_far=[120, 120, 120], n=3)
-    assert pol.assign(ctx).tolist() == [[0, 1]]
-    rows = {r["driver_col"]: r for r in R.explain(pol, ctx, 0)}
-    assert rows[1]["eligible"] and rows[0]["eligible"] and not rows[2]["eligible"]
-    assert rows[1]["score"] > rows[0]["score"] > rows[2]["score"]
-    # hours below 1 count as 1 hour
-    ctx = make_ctx(np.array([[10.0, 9.0]]), cum=[50.0, 30.0], online_so_far=[6, 60], n=2)
-    assert pol.assign(ctx).tolist() == [[0, 1]]           # 50/1h > 30/5h
-    # nothing positive, nothing assigned
-    assert len(pol.assign(make_ctx(np.array([[-1.0, 0.0]])))) == 0
-
-
-def test_maxmin_rate_budget_holds_inside_the_environment(world):
-    from ltf.sim.env import Environment
-
-    pol = R.make_policy("maxmin_rate", world.cfg, world.scenario)
-    checked = []
-
-    class Check(Spy):
-        def assign(self, ctx):
-            pairs = super().assign(ctx)
-            free = np.ones(ctx.k, bool)
-            for i, j in pairs:                  # pairs come back in arrival order
-                ok = ctx.feasible[i] & free
-                best = ctx.utility[i][ok].max()
-                assert ctx.utility[i, j] > 0
-                assert ctx.utility[i, j] >= 0.75 * best - 1e-9
-                free[j] = False
-                checked.append(1)
-            assert list(pairs[:, 0]) == sorted(pairs[:, 0])
-            return pairs
-
-    Environment(world.scenario).run(Check(pol), method="maxmin")
-    assert len(checked) > 0
+def test_the_two_dropped_rules_are_gone_from_the_module():
+    for name in ("HungarianPolicy", "MaxMinRatePolicy", "VALUE_BUDGET", "OUT_OF_BUDGET",
+                 "MIN_HOURS_RATE"):
+        assert not hasattr(NP, name), name

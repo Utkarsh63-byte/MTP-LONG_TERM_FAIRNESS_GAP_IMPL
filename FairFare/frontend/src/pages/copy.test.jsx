@@ -75,7 +75,7 @@ describe('copy audit: every screen', () => {
     await screen.findByTestId('kpi-ratio');
     for (let i = 0; i < 4; i += 1) { act(() => { backend.server.engine.step(30); }); pump(backend); }
     expectClean('control');
-    fireEvent.click(screen.getByRole('button', { name: /friday 6 pm/i }));
+    fireEvent.click(screen.getByRole('button', { name: /ramesh or suresh/i }));
     await screen.findByTestId('story');
     expectClean('story');
   });

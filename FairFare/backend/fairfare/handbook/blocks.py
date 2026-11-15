@@ -175,7 +175,7 @@ def compute_examples(S) -> dict:
                "rate_bands": int(w.cfg.rl.n_rate_buckets),
                "util_bands": int(w.cfg.rl.n_util_buckets)}
 
-    # -- greedy vs Hungarian, 3 x 3 --------------------------------------------
+    # -- greedy vs the optimal (Hungarian) matching, 3 x 3 ----------------------
     u3 = np.array([[100.0, 90.0, 10.0], [90.0, 10.0, 10.0], [10.0, 10.0, 80.0]])
     ctx = SlotContext(
         t=LM.NOW_SLOT, profile=LM.PROFILE, req_idx=np.arange(3), req_o=np.zeros(3, np.int32),
@@ -184,11 +184,14 @@ def compute_examples(S) -> dict:
         cum_utility=w.earned.copy(), busy_slots=np.zeros(w.n, np.int32),
         online_so_far=w.ctx.online_so_far.copy(), n_trips=w.trips.copy(),
         group=w.group.copy(), online_total=w.ctx.online_total.copy())
-    pol_pairs = {}
-    for algo in ("greedy_eff", "hungarian"):
-        pol = R.make_policy(algo, w.cfg, w.scenario)
-        pol.reset(w.scenario)
-        pol_pairs[algo] = sorted((int(a), int(b)) for a, b in pol.assign(copy.deepcopy(ctx)))
+    pol = R.make_policy("greedy_eff", w.cfg, w.scenario)
+    pol.reset(w.scenario)
+    # greedy: the registry's value-only rule; optimal: the matching helper behind
+    # FairFare + optimal matching and Hours-weighted Nash welfare
+    pol_pairs = {
+        "greedy_eff": sorted((int(a), int(b)) for a, b in pol.assign(copy.deepcopy(ctx))),
+        "optimal": sorted((int(a), int(b)) for a, b in NP._optimal_matching(u3, ctx.feasible)),
+    }
     free_r, free_d, order = set(range(3)), set(range(3)), []
     while free_r and free_d:
         i, jj = max(((i, jj) for i in sorted(free_r) for jj in sorted(free_d)),
@@ -202,8 +205,8 @@ def compute_examples(S) -> dict:
     scipy_pairs = sorted(zip(ri.tolist(), ci.tolist()))
     perms = [(perm, float(sum(u3[i, perm[i]] for i in range(3))))
              for perm in itertools.permutations(range(3))]
-    if sorted(order) != pol_pairs["greedy_eff"] or scipy_pairs != pol_pairs["hungarian"]:
-        raise RuntimeError("handbook: matching example disagrees with the registry policies")
+    if sorted(order) != pol_pairs["greedy_eff"] or scipy_pairs != pol_pairs["optimal"]:
+        raise RuntimeError("handbook: matching example disagrees with FairFare's matching code")
     E["matching"] = {"u": u3, "order": order, "greedy_total": float(sum(u3[q] for q in order)),
                      "scipy_pairs": scipy_pairs,
                      "scipy_total": float(u3[ri, ci].sum()), "perms": perms,
@@ -231,25 +234,9 @@ def compute_examples(S) -> dict:
                  "rhs": float(np.sum(np.log(w.earned)) - np.sum(np.log(w.hours))),
                  "n": int(w.n)}
 
-    # -- max-min ----------------------------------------------------------------
-    _, mrows, mchoice = LM.run_rule("maxmin_rate", w)
-    mb = _by_id(mrows)
-    best = max(float(r["utility"]) for r in mrows)
-    mm = []
-    for c in cand:
-        r = mb[c["id"]]
-        mm.append({"name": c["name"], "group_name": c["group_name"], "u": float(r["utility"]),
-                   "eligible": bool(r["eligible"]), "rate": float(r["rate_so_far"]),
-                   "below": 1.0 - float(r["utility"]) / best, "chosen": c["id"] == mchoice})
-    pos = [c for c in cand if c["value"] > 0]
-    E["maxmin"] = {"rows": mm, "best": best, "floor": float(mrows[0]["budget_floor"]),
-                   "keep": 1.0 - float(NP.VALUE_BUDGET), "budget": float(NP.VALUE_BUDGET),
-                   "no_budget": min(pos, key=lambda c: c["rate"]) if pos else None,
-                   "best_name": next(m["name"] for m in mm if m["u"] == best)}
-
     E["meta"] = {
         "matching": {"greedy_total": E["matching"]["greedy_total"],
-                     "hungarian_total": float(sum(u3[q] for q in pol_pairs["hungarian"])),
+                     "optimal_total": float(sum(u3[q] for q in pol_pairs["optimal"])),
                      "scipy_total": E["matching"]["scipy_total"],
                      "all_totals": [t for _, t in perms]},
         "variance": {"total": float(tot), "within": float(win), "between": float(btw)},
@@ -556,7 +543,7 @@ def write(doc: Doc, S, E: dict) -> None:
     # 2.6 matching ---------------------------------------------------------------------
     M = E["matching"]
     u3 = M["u"]
-    doc.h2("2.6 Greedy vs Hungarian matching", toc=True)
+    doc.h2("2.6 Greedy vs optimal (Hungarian) matching", toc=True)
     doc.p(concept["matching"]["text"])
     nr, nd = u3.shape
     doc.p(f"A {nr} x {nd} example where the difference is larger: {nr} requests and {nd} free "
@@ -582,11 +569,11 @@ def write(doc: Doc, S, E: dict) -> None:
     doc.table(["Matching (request-driver)", "Total value", "Note"], rows, widths=[2, 1, 1.4],
               align="lrl", caption=f"All {len(rows)} ways to match {nr} requests with {nd} "
                                    f"drivers")
-    hp = M["policy_pairs"]["hungarian"]
     doc.p(f"scipy.optimize.linear_sum_assignment(u, maximize=True) returns "
           f"{_pairs_text(M['scipy_pairs'], M)} with total {money(M['scipy_total'])}, the best of "
-          f"the {len(rows)}. The registry's {S.algo('hungarian')['name']} (hungarian) returns the same "
-          f"pairs, and {S.algo('greedy_eff')['name']} (greedy_eff) gets greedy's "
+          f"the {len(rows)}. FairFare's own matching code (the one behind "
+          f"{S.algo('ours_hungarian')['name']} and {S.algo('nash_hours')['name']}) returns the "
+          f"same pairs, and {S.algo('greedy_eff')['name']} (greedy_eff) gets greedy's "
           f"{money(M['greedy_total'])}, {pct(1 - M['greedy_total'] / M['scipy_total'])} less.")
     i0, j0 = M["order"][0]
     opt = dict(M["scipy_pairs"])
@@ -653,31 +640,4 @@ def write(doc: Doc, S, E: dict) -> None:
         "Without the h weights, Nash on pay per hour equals Nash on weekly totals: the old "
         "rule's blind spot.",
         "No weights to tune, but no term for idle drivers and no view of the future.",
-    ])
-
-    # 2.8 max-min -----------------------------------------------------------------------
-    X = E["maxmin"]
-    doc.h2("2.8 Max-min fairness with a value budget", toc=True)
-    doc.p(concept["maxmin"]["text"])
-    doc.formula(concept["maxmin"]["formula"])
-    doc.table(["Driver", "Value u", "Below the best", f"u >= {pct(X['keep'])} of the best?",
-               "Pay per hour", "Picked"],
-              [[r["name"], money(r["u"]), pct(r["below"]), "yes" if r["eligible"] else "no",
-                per_hour(r["rate"]), "yes" if r["chosen"] else ""] for r in X["rows"]],
-              widths=[1.2, 1, 1.1, 1.6, 1.1, 0.8], align="lrrlrl",
-              highlight=[i for i, r in enumerate(X["rows"]) if r["chosen"]])
-    elig = [r["name"] for r in X["rows"] if r["eligible"]]
-    out = [f"{r['name']} ({money(r['u'])}, {pct(r['below'])} below)" for r in X["rows"]
-           if not r["eligible"]]
-    nb = X["no_budget"]
-    doc.p(f"The best value on offer is {money(X['best'])} ({X['best_name']}), so the floor is "
-          f"{pct(X['keep'])} of it, {money(X['floor'])}. Eligible: {join_and(elig) or 'nobody'}"
-          + (f"; out of budget: {join_and(out)}." if out else ".")
-          + (f" Without the budget the lowest pay per hour, {nb['name']} at "
-             f"{per_hour(nb['rate'])}, would get a trip worth {money(nb['value'])}."
-             if nb is not None else ""))
-    doc.box("Remember", [
-        "Max-min: help the worst-off first (the lowest pay per hour).",
-        f"The {pct(X['budget'])} value budget stops it from wasting trips on far-away drivers.",
-        "Request by request, no matching, no group structure, no idle-time term.",
     ])

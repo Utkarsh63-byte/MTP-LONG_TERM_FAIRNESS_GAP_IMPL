@@ -18,34 +18,21 @@ FAMILY = {
     "yours": "The thesis's method",
     "new": "New in FairFare",
 }
-FAIR_MEANS = {
-    "nearest": "nothing (distance only)",
-    "greedy_eff": "nothing (value only)",
-    "hungarian": "nothing (value only)",
-    "greedy": "equal weekly totals",
-    "reassign": "equal weekly totals",
-    "laf": "equal weekly totals",
-    "brp": "equal weekly totals",
-    "kang": "equal weekly totals",
-    "ours": "equal pay per hour (within and between groups) and equal busy share",
-    "ours_hungarian": "equal pay per hour (within and between groups) and equal busy share",
-    "nash_hours": "hours-weighted Nash welfare on pay per hour",
-    "maxmin_rate": "lowest pay per hour first, within a value budget",
-}
-MATCHING = {
-    "nearest": "request by request",
-    "greedy_eff": "greedy, best pair first",
-    "hungarian": "optimal matching per batch",
-    "greedy": "greedy, best pair first",
-    "reassign": "optimal matching, then bounded moves",
-    "laf": "optimal matching on re-weighted pairs",
-    "brp": "greedy, best pair first",
-    "kang": "greedy, best pair first",
-    "ours": "greedy, best pair first",
-    "ours_hungarian": "optimal matching per batch",
-    "nash_hours": "optimal matching per batch",
-    "maxmin_rate": "request by request",
-}
+WORDS = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
+
+
+def fair_means(algo_id: str) -> str:
+    """What the rule calls fair (the registry's words)."""
+    from ..algorithms import registry as R
+
+    return R.get_spec(algo_id).fair_means
+
+
+def matching(algo_id: str) -> str:
+    """How the rule pairs requests and drivers inside a batch (the registry's words)."""
+    from ..algorithms import registry as R
+
+    return R.get_spec(algo_id).matching
 
 
 # --------------------------------------------------------------------------
@@ -59,8 +46,8 @@ def constants(S) -> dict:
     cfg = S.world.cfg
     f, r = cfg.fairness, cfg.rl
     rp = ReassignPolicy(cfg)
-    return {"budget": rp.budget, "passes": rp.max_passes, "keep": 1.0 - NP.VALUE_BUDGET,
-            "nash_h": NP.MIN_HOURS_NASH, "mm_h": NP.MIN_HOURS_RATE, "kappa": NP.KAPPA_SHARE,
+    return {"budget": rp.budget, "passes": rp.max_passes,
+            "nash_h": NP.MIN_HOURS_NASH, "kappa": NP.KAPPA_SHARE,
             "lam": f.lambda_fair, "lam_w": f.lambda_within, "lam_b": f.lambda_between,
             "lam_nu": f.lambda_util, "gamma": r.gamma, "alpha": r.alpha,
             "eps0": r.epsilon_start, "eps1": r.epsilon_end, "eps_n": r.epsilon_decay_episodes,
@@ -114,10 +101,6 @@ def pseudo_code(algo: str, K: dict) -> list[str]:
             "    (i, j) = the pair in P with the largest value u_ij",
             "    if u_ij <= 0: stop                    (nothing left is worth taking)",
             "    match i with j;  remove every pair that uses i or j from P"],
-        "hungarian": [
-            "W[i, j] = u_ij  if (i, j) is feasible and u_ij > 0,  else 0",
-            "X = linear_sum_assignment(W, maximize=True)        (Kuhn-Munkres)",
-            "return the pairs (i, j) of X with W[i, j] > 0"],
         "greedy": [
             "T = VarianceTracker(weekly totals o, groups)",
             "P = all feasible (request i, free driver j) pairs",
@@ -161,14 +144,6 @@ def pseudo_code(algo: str, K: dict) -> list[str]:
             "gain_ij = h_j * log(1 + u_ij / (o_j + kappa * h_j))",
             "X = Hungarian matching on gain over the feasible pairs with u_ij > 0",
             "return the pairs of X"],
-        "maxmin_rate": [
-            "for each request i, in arrival order:",
-            "    C = free feasible drivers;  best = the largest u_ij over C",
-            f"    E = the drivers j in C with u_ij > 0 and u_ij >= {G['keep']} * best",
-            "    if E is empty: leave i unmatched",
-            f"    j* = the driver in E with the lowest o_j / max(h_j, {G['mm_h']} h)   (tie: "
-            "larger u)",
-            "    match i with j*;  o_j* += u_ij*      (the next request in the batch sees it)"],
     }
     return P[algo]
 
@@ -195,11 +170,9 @@ COLS = {
     "lowers_variance": ("Lowers Var", "bool"), "hours_so_far": ("Hours h", "hours"),
     "earned_so_far": ("Earned o", "money"), "rate_so_far": ("Pay per hour", "rate"),
     "kappa": ("kappa", "rate2"), "gain_without_hours": ("Gain without h", "dec3"),
-    "eligible": ("Eligible", "bool"), "budget_floor": ("Floor", "money"),
     "idle_hours": ("Idle hours", "hours"), "trip_value": ("Value u", "money"),
 }
-SCORE_EXTRAS = ("rate", "earned_so_far", "hours_so_far", "rate_so_far", "gain_without_hours",
-                "eligible")
+SCORE_EXTRAS = ("rate", "earned_so_far", "hours_so_far", "rate_so_far", "gain_without_hours")
 
 
 def _fmt(kind: str, v) -> str:
@@ -232,8 +205,7 @@ def step_table(algo: str, rows: list[dict]) -> dict | None:
             if any(abs(float(r.get(k, 0.0))) > 1e-12 for r in rows):
                 cols.append(k)
         cols += [k for k in SCORE_EXTRAS if k in present]
-        if algo != "maxmin_rate":
-            cols.append("score")
+        cols.append("score")
         get = {"u": lambda r: r.get("trip_value")}
     else:                                         # candidate rows
         # learn.py's value step puts the ride part in trip_value (next to the empty-drive
@@ -248,8 +220,6 @@ def step_table(algo: str, rows: list[dict]) -> dict | None:
         kinds["score"], labels["score"] = "num1", "Score (minus km)"
     if algo == "nash_hours":
         kinds["score"], labels["score"] = "dec3", "Score (welfare gain)"
-    if algo == "maxmin_rate" and "value_given_up" in cols:
-        kinds["value_given_up"], labels["value_given_up"] = "share", "Below the best"
     out = []
     for r in rows:
         out.append([_fmt(kinds[k], get[k](r) if k in get else r.get(k)) for k in cols]
@@ -308,8 +278,7 @@ def results_table(S, algo: str) -> tuple[list[list[str]], str]:
 def write(doc: Doc, S, E: dict) -> list[dict]:
     K = constants(S)
     n = len(S.algos)
-    words = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
-    doc.h1(f"3. The {words.get(n, str(n))} rules", "rules")
+    doc.h1(f"3. The {WORDS.get(n, str(n))} rules", "rules")
     doc.p(f"FairFare has {n} dispatch rules. They fall into four families: what ride apps do, "
           f"rules from the research literature (including the base paper), the thesis's "
           f"method, and rules new in FairFare. Each section below has the same parts: the "
@@ -317,17 +286,17 @@ def write(doc: Doc, S, E: dict) -> list[dict]:
           f"weaknesses, where the rule comes from, and what it did in the three cities.")
     rows = []
     for a in S.algos:
-        rows.append([a["name"], FAMILY.get(a["family"], a["family"]), FAIR_MEANS[a["id"]],
-                     MATCHING[a["id"]], a["model"] or "no", ", ".join(a["gaps"]) or "none"])
+        rows.append([a["name"], FAMILY.get(a["family"], a["family"]), fair_means(a["id"]),
+                     matching(a["id"]), a["model"] or "no", ", ".join(a["gaps"]) or "none"])
     doc.table(["Rule", "Family", "Fair means", "Matching", "Learned table", "Gaps"], rows,
               widths=[2.3, 1.6, 2.4, 1.7, 0.9, 0.8], align="llllll", small=True,
-              caption="The twelve rules at a glance")
+              caption=f"The {WORDS.get(n, str(n))} rules at a glance")
     out = []
     for i, a in enumerate(S.algos, 1):
         la = S.learn_algo(a["id"])
         doc.h2(f"3.{i} {a['name']}", anchor=f"rule-{a['id']}", new_page=True, toc=True)
         doc.p(f"**{FAMILY.get(a['family'], a['family'])}** | code id `{a['id']}` | fair means: "
-              f"{FAIR_MEANS[a['id']]} | matching: {MATCHING[a['id']]} | learned table: "
+              f"{fair_means(a['id'])} | matching: {matching(a['id'])} | learned table: "
               f"{a['model'] or 'none'} | gaps: {', '.join(a['gaps']) or 'none'}", style="tag")
         doc.p(f"**In one line.** {a['short']}")
         doc.h3("Intuition")

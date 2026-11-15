@@ -21,8 +21,7 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
     ours_rows = {r["driver_id"]: r for st in ch["ours"]["steps"] for r in st["rows"]
                  if "score" in r}
     o_ram, o_sur, o_moh = ours_rows[ram["id"]], ours_rows[sur["id"]], ours_rows[moh["id"]]
-    D, M, N, X, U, T = (E["delta"], E["matching"], E["nash"], E["maxmin"], E["utility"],
-                        E["td"])
+    D, M, N, U, T = E["delta"], E["matching"], E["nash"], E["utility"], E["td"]
     name = lambda a: S.algo(a)["name"]  # noqa: E731
     cities = [S.cities[c] for c in S.city_order]
     nyc = cities[0]
@@ -121,11 +120,14 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
         ("Which forecast does FairFare use?",
          "A seasonal-naive forecast: the demand at the same hour one week earlier. The thesis "
          "used a learned MLP forecaster, so the forecast part is simpler here."),
-        ("What is the difference between greedy and Hungarian matching?",
+        ("What is the difference between greedy and optimal (Hungarian) matching?",
          f"Greedy takes the best single pair, then the best of what is left. The Hungarian "
          f"method maximises the total of the whole batch. In the 3 x 3 example greedy gets "
          f"{money(M['greedy_total'])} and the Hungarian method {money(M['scipy_total'])}. With "
-         f"one request they agree."),
+         f"one request they agree. "
+         + join_and([short_name(name(a)) for a in ("reassign", "laf", "ours_hungarian",
+                                                   "nash_hours")])
+         + " match each batch optimally; the rest pick greedily or request by request."),
         (f"Why is there a '{name('ours_hungarian')}'?",
          "FairFare picks pairs greedily inside a batch. Solving one optimal matching on "
          "FairFare's scores finds the best total score for the batch. The scores are fixed at "
@@ -144,12 +146,6 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
          f"It smooths the logarithm, so a driver who has earned almost nothing does not get an "
          f"enormous gain. kappa is {pct(N['kappa_share'])} of the fleet's pay per hour so far, "
          f"{per_hour(N['kappa'], decimals=2)} in the example."),
-        ("Why does max-min need a value budget?",
-         (f"Pure max-min sends the lowest pay per hour whatever the trip is worth: here "
-          f"{X['no_budget']['name']} ({per_hour(X['no_budget']['rate'])}) on a trip worth "
-          f"{money(X['no_budget']['value'])}. " if X["no_budget"] else "")
-         + f"The rule only considers drivers within {pct(X['budget'])} of the best value, so it "
-           f"sends {S.learn_algo('maxmin_rate')['choice_name']}."),
         ("Who gets the ride in the worked example?",
          who + (f" No rule sends {join_and(nobody)}." if nobody else "")),
         ("Why does the old rule send Suresh?" if ch["kang"]["choice_name"] == sur["name"] else
@@ -316,8 +312,6 @@ def glossary(S, E: dict) -> list[tuple[str, str]]:
         ("Law of total variance", "Var = within-group part + between-group part, exactly."),
         ("Leak-free protocol", "The dispatcher never sees test-week traffic; results are "
                                "credited with the real (world) tables."),
-        ("Max-min fairness", "Help the worst-off first; here, the lowest pay per hour within "
-                             "a value budget."),
         ("MOMAQL", "Multi-objective multi-agent Q-learning: the base paper's learned "
                    "dispatcher, a value table updated by TD learning."),
         ("Nash welfare", "The sum of the logarithms of everyone's outcome; FairFare's "

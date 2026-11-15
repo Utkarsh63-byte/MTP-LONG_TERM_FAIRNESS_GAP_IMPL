@@ -1,5 +1,11 @@
 # Spec: frontend update 3 - user test 2 (agent: frontend)
 
+> Superseded in user test 3: the "spotlight" / "Demo focus" and "Never leave a rider
+> waiting" switches, `Session.spotlight` / `guarantee` / `focus_ids`,
+> `Ride.searching_among` and `Decision.spotlight` were removed. Every ride competes with
+> the whole fleet and the service guarantee is always on. See `docs/CONTRACTS.md` 6.2.
+
+
 The app in `FairFare/frontend` works (181 Vitest tests, mock mode; read
 `frontend/README.md`). The user tested it again. The backend is already fixed and
 tested; read `docs/CONTRACTS.md` sections 6.2 (rules 9-14) and 7 for every new field.

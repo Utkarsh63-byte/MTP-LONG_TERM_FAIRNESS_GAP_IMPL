@@ -13,8 +13,8 @@ const tap = (map, lat, lon) => act(async () => { map.fire('click', { lngLat: { l
 afterEach(() => { globalThis.__maps = []; });
 const pump = (backend, n = 1, dt = 0.2) => act(() => { for (let i = 0; i < n; i += 1) backend.server.pump(dt); });
 
-describe('Rider: spotlight defaults', () => {
-  test('the pickup defaults to the place the demo drivers can reach', async () => {
+describe('Rider: the default pickup and what the sheets say', () => {
+  test('the pickup defaults to the suggested pickup (a place the drivers you watch can reach)', async () => {
     const backend = makeMock();
     const s = await backend.session();
     expect(s.suggested_pickup?.name).toBeTruthy();
@@ -48,11 +48,12 @@ describe('Rider: spotlight defaults', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /change/i })).toHaveTextContent(`Pickup at ${suggested.name}`));
   });
 
-  test('the home sheet lists the demo drivers and their distance from the pickup', async () => {
+  test('the home sheet says how many free drivers are near the pickup, never who the demo drivers are', async () => {
     const { backend } = renderApp(<Rider />, { route: '/rider' });
     await screen.findByRole('button', { name: /where to\?/i });
     pump(backend);
-    expect(await screen.findByText(/^Demo drivers from your pickup \(straight line\): Ramesh \d+\.\d km · Suresh \d+\.\d km · Mohan \d+\.\d km$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^(\d+ free drivers? within 2 km|No free driver within 2 km right now)$/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/demo driver|demo focus|spotlight/i);
   });
 
   async function requestToForum(backend) {
@@ -65,25 +66,16 @@ describe('Rider: spotlight defaults', () => {
     pump(backend);
   }
 
-  test('while searching it names the demo-focus drivers the server says can reach the pickup', async () => {
+  test('while searching it says what the rule is doing; every driver nearby competes', async () => {
     const backend = makeMock();
-    await requestToForum(backend);
-    expect(await screen.findByText('FairFare is choosing between Ramesh K., Suresh G. and Mohan R. (demo focus: the drivers you can watch)'))
-      .toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/every \d+ seconds|fairly|spotlight/i);
-  });
-
-  test('with demo focus off, every driver nearby competes', async () => {
-    const backend = makeMock();
-    await backend.control('spotlight', false);
     await requestToForum(backend);
     expect(await screen.findByText('FairFare is choosing the driver nearby who keeps pay per hour fair')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/every \d+ seconds|fairly|spotlight|demo focus/i);
   });
 
   test('another rule is named in the searching line', async () => {
     const backend = makeMock();
     await backend.control('algorithm', 'kang');
-    await backend.control('spotlight', false);
     await requestToForum(backend);
     expect(await screen.findByText('Old rule: Kang et al. 2024 (equal weekly totals) is choosing a driver nearby')).toBeInTheDocument();
   });
@@ -117,15 +109,6 @@ describe('Rider: spotlight defaults', () => {
     tab.close();
   });
 
-  test('with the spotlight off neither line shows', async () => {
-    const backend = makeMock();
-    await backend.control('spotlight', false);
-    renderApp(<Rider />, { route: '/rider', backend });
-    await screen.findByRole('button', { name: /where to\?/i });
-    pump(backend, 2);
-    await act(() => new Promise((r) => setTimeout(r, 20)));
-    expect(screen.queryByText(/demo drivers nearby/i)).not.toBeInTheDocument();
-  });
 });
 
 describe('Rider: popular destinations from the pickup (GET /api/suggestions)', () => {

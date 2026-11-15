@@ -164,6 +164,41 @@ export function splitClock(clock) {
   return { day: '', time: clock.trim() };
 }
 
+const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/;
+
+/** The parts of an ISO date-time as written (the city's own wall clock, never the browser's zone). */
+function isoParts(iso) {
+  const m = typeof iso === 'string' ? iso.match(ISO) : null;
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return { y, mo, d, hh: m[4] ?? '00', mm: m[5] ?? '00', wd: new Date(Date.UTC(y, mo - 1, d)).getUTCDay() };
+}
+
+/** "Sun 09:59" from the city's local time ("2026-11-15T09:59:26-05:00"). */
+export function fmtLocalClock(iso) {
+  const p = isoParts(iso);
+  return p ? `${WEEKDAY[p.wd]} ${p.hh}:${p.mm}` : DASH;
+}
+
+/** "Sun 27 Mar 2016": the day of trip data a session replays (from Session.sim_iso). */
+export function fmtDataDay(iso) {
+  const p = isoParts(iso);
+  return p ? `${WEEKDAY[p.wd]} ${p.d} ${MONTH[p.mo - 1]} ${p.y}` : DASH;
+}
+
+/**
+ * The day of data at the session's simulated time now: the window's first day plus the whole
+ * days of `t` (t counts seconds from that day's 00:00), so it moves on past midnight.
+ */
+export function sessionDataDay(session) {
+  const p = isoParts(session?.data_window?.[0]);
+  if (!p || !Number.isFinite(session?.t)) return fmtDataDay(session?.sim_iso);
+  const ms = Date.UTC(p.y, p.mo - 1, p.d) + Math.floor(session.t / 86400) * 86400000;
+  return fmtDataDay(new Date(ms).toISOString());
+}
+
 /** "Day 2 · 06:00" for an hour of the week (0..168). */
 export function weekHourLabel(h) {
   if (!ok(h)) return DASH;

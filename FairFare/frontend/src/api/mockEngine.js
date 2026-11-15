@@ -1,8 +1,9 @@
-// In-browser stand-in for the live engine (CONTRACTS 6.2). Simulated time `t`
-// is seconds since the test-week start (Monday 00:00); the demo starts on
-// Friday at 18:00 like the real one. It follows the same rules in a simpler
-// form: requests wait up to 15 min, dispatch every 30 s, manual drivers get
-// offers that wait 15 real seconds, cars drive L-shaped paths.
+// In-browser stand-in for the live engine (CONTRACTS 6.2). Like the real one, a
+// session starts at the city's local time: the same weekday and time of day in a
+// 7-day window of data that holds 5 to 6 days of history (adapter.live_window).
+// Simulated time `t` is seconds since that window's first 00:00. It follows the
+// same rules in a simpler form: requests wait up to 15 min, dispatch every 30 s,
+// manual drivers get offers that wait 15 real seconds, cars drive L-shaped paths.
 
 import { mulberry32, hashString } from './random';
 import { haversineKm, lPath, pathLengthKm, pointAlong, round5, toLonLat } from './geo';
@@ -11,11 +12,17 @@ import {
 } from './mockCity';
 import { ALGO_BY_ID, PROFILE, scoreCandidates, explainChoice, ruleKind, ruleLabel } from './mockRules';
 import { fmtHours, fmtKm, fmtMoney, fmtRate, firstName } from '../lib/format';
-import { SPOTLIGHT_FALLBACK_S } from './contract'; // a held rider-tab ride opens to the fleet after this
 
 export const DAY = 86400;
+const DAY_MS = DAY * 1000;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-export const DEMO_START_T = 4 * DAY + 18 * 3600;
+const DAYS_FULL = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' };
+export const TIMEZONE = 'Asia/Kolkata';
+const TZ_OFFSET_MIN = 330; // India: UTC+5:30, no daylight saving
+const TZ_SUFFIX = '+05:30';
+const DATA_WEEKS = ['2024-02-19', '2024-02-26', '2024-03-04']; // training week, then test week (the server's Bengaluru)
+const WINDOW_DAYS = 7;
+const HISTORY_DAYS = 5;
 export const DISPATCH_S = 30;
 export const PATIENCE_S = 900;
 export const OFFER_TIMEOUT_S = 15;
@@ -27,7 +34,6 @@ const SUBSTEP_S = 5;
 const HISTORY_EVERY_S = 600;
 const MAX_HISTORY = 1000;
 const MAX_DECISIONS = 500;
-const EPOCH_MS = Date.UTC(2024, 1, 26); // Monday 26 Feb 2024
 const FPK = 30; // ₹ per km in the money utility
 const BASE_RATE_FT = 85; // ₹ of value per hour, full-time drivers in the warm start
 const BASE_PAY_FT = 150; // ₹ of take-home pay per hour, full-time drivers in the warm start
@@ -51,15 +57,17 @@ const CARS = [['Maruti Suzuki Dzire', 26], ['Toyota Etios', 14], ['Hyundai Aura'
 const COLOURS = ['White', 'White', 'Silver', 'White', 'Grey', 'Blue'];
 const GROUP_NAMES = ['full-time', 'part-time', 'in-between']; // as the server writes group_name
 
-// rate = value per hour so far (what the rules balance), pay = take-home pay per hour so far
+// rate = value per hour so far (what the rules balance), pay = take-home pay per hour so far.
+// Shifts are hours relative to the session start (0 = now), as the server's people.PERSONAS:
+// all three start a fresh shift now, and their past shifts are the days before it.
+// Homes within 0.8 x MAX_PICKUP_KM of each other (as the server picks them), so all three can compete.
 const PERSONAS = [
-  { name: 'Ramesh Kumar', group: 0, home: 'MG Road', scheduled: 61, before: 46, on: 8, off: 23, rate: 78, pay: 132, busy: 0.64, idleMin: 4,
-    text: 'Full-time. Drives about 61 hours a week to support his family.' },
-  { name: 'Suresh Gowda', group: 1, home: 'Ulsoor', scheduled: 15, before: 9, on: 17, off: 23, rate: 142, pay: 176, busy: 0.58, idleMin: 9,
-    text: 'Part-time. Drives evenings after his day job, about 15 hours a week.' },
-  // homes within 0.8 x MAX_PICKUP_KM of each other (as the server picks them), so all three can compete
-  { name: 'Mohan Rao', group: 1, home: 'Frazer Town', scheduled: 17, before: 4, on: 10, off: 23, rate: 52, pay: 96, busy: 0.22, idleMin: 47,
-    text: 'Part-time. Online all of today from 10:00, waiting in a quiet area.' },
+  { name: 'Ramesh Kumar', group: 0, home: 'MG Road', shifts: [[-106, -96], [-82, -72], [-58, -48], [-34, -24], [0, 8]],
+    rate: 78, pay: 132, busy: 0.64, text: (h) => `Full-time. Drives about ${h} hours a week to support his family.` },
+  { name: 'Suresh Gowda', group: 1, home: 'Ulsoor', shifts: [[-99, -96], [-51, -48], [-27, -24], [0, 5]],
+    rate: 142, pay: 176, busy: 0.58, text: (h) => `Part-time. Drives a few hours on some days, after his day job; about ${h} hours a week.` },
+  { name: 'Mohan Rao', group: 1, home: 'Frazer Town', shifts: [[-76, -72], [-8, -2], [0, 6]],
+    rate: 52, pay: 96, busy: 0.22, text: (h) => `Part-time, about ${h} hours a week. Often online for hours in a quiet area, waiting for a ride.` },
 ];
 
 const DRIVER_CODE = { idle: 1, to_pickup: 2, on_trip: 3, offered: 4 };
@@ -67,12 +75,36 @@ const RIDE_CODE = { searching: 0, offered: 1, arriving: 2, on_trip: 3 };
 const ACTIVE = new Set(['searching', 'offered', 'arriving', 'on_trip']);
 
 const pad = (n) => String(n).padStart(2, '0');
-export function clockOf(t) {
+/** "Fri 18:04" for `t` seconds into a window whose first day is weekday `day0` (0 = Monday). */
+export function clockOf(t, day0 = 0) {
   const d = Math.floor(t / DAY);
   const s = t - d * DAY;
-  return `${DAYS[((d % 7) + 7) % 7]} ${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}`;
+  return `${DAYS[(((d + day0) % 7) + 7) % 7]} ${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}`;
 }
-const isoOf = (t) => new Date(EPOCH_MS + t * 1000).toISOString().slice(0, 19);
+const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+const mondayIndex = (ms) => (new Date(ms).getUTCDay() + 6) % 7; // 0 = Monday
+
+/**
+ * The window a session started at wall clock `wallMs` replays (adapter.live_window): among the
+ * data days with the city's local weekday that leave 5 days before them and 2 after, the latest;
+ * the window runs 7 days from 00:00 five days earlier, and the clock starts at the local time.
+ */
+export function liveWindow(wallMs) {
+  const local = new Date(wallMs + TZ_OFFSET_MIN * 60000); // the city's wall clock, read with getUTC*
+  const weekday = mondayIndex(local.getTime());
+  const d0 = Date.parse(`${DATA_WEEKS[0]}T00:00:00Z`);
+  const span = Math.round((Date.parse(`${DATA_WEEKS[2]}T00:00:00Z`) - d0) / DAY_MS);
+  let day = HISTORY_DAYS;
+  for (let k = HISTORY_DAYS; k <= span - (WINDOW_DAYS - HISTORY_DAYS); k += 1) {
+    if (mondayIndex(d0 + k * DAY_MS) === weekday) day = k;
+  }
+  const startMs = d0 + (day - HISTORY_DAYS) * DAY_MS;
+  const tod = local.getUTCHours() * 3600 + local.getUTCMinutes() * 60 + local.getUTCSeconds();
+  return {
+    startMs, start: ymd(startMs), end: ymd(startMs + WINDOW_DAYS * DAY_MS), day0: mondayIndex(startMs),
+    startT: HISTORY_DAYS * DAY + tod, local: `${local.toISOString().slice(0, 19)}${TZ_SUFFIX}`, timezone: TIMEZONE,
+  };
+}
 const hourOf = (t) => Math.floor((t % DAY) / 3600);
 const round = (x, d = 2) => Math.round(x * 10 ** d) / 10 ** d;
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
@@ -96,21 +128,23 @@ function gini(xs) {
 export class MockEngine {
   constructor(opts = {}) {
     this.opts = { seed: 7, algorithm: 'ours', speed: 10, backgroundDrivers: 60, backgroundDemand: true, ...opts };
-    this.now = opts.now ?? (() => Date.now());
+    this.now = opts.now ?? (() => Date.now()); // real time, for offer time-outs
+    this.wallClock = opts.wallClock ?? (() => Date.now()); // the wall clock a session starts from
     this.reset({ algorithm: this.opts.algorithm, speed: this.opts.speed });
   }
 
   // ------------------------------------------------------------ setup
   reset({ algorithm = this.algorithm ?? 'ours', speed = this.speed ?? 10 } = {}) {
     this.rng = mulberry32(this.opts.seed);
-    this.t = DEMO_START_T;
+    this.window = liveWindow(this.wallClock()); // every (re)start maps the current local time again
+    this.startT = this.window.startT;
+    this.t = this.startT;
     this.algorithm = algorithm;
     this.speed = speed;
     this.running = true;
     this.traffic = 1;
     this.surge = 1;
-    this.spotlight = true; // demo focus: rider-tab rides go to the focus drivers first
-    this.guarantee = true; // never leave a rider waiting while a driver is free within reach
+    // every ride competes with the whole fleet; the service guarantee is always on (as the server)
     this.rides = new Map();
     this.offers = new Map();
     this.decisions = new Map();
@@ -156,7 +190,9 @@ export class MockEngine {
       else { on = 11 + r.uniform(0, 4); off = on + 6 + r.uniform(0, 2); }
       const shiftH = off - on;
       const before = g === 0 ? 4 * shiftH * r.uniform(0.85, 1) : g === 1 ? r.int(1, 3) * shiftH : r.int(3, 5) * shiftH * 0.9;
-      const todayH = Math.max(0, Math.min(18, off) - on) + (night ? 5 : 0);
+      const todH = (this.t % DAY) / 3600; // hours since midnight
+      // online today up to now: today's shift so far, plus last night's shift after midnight
+      const todayH = Math.max(0, Math.min(todH, off) - on) + (off > 24 ? Math.max(0, Math.min(todH, off - 24)) : 0);
       const factor = g === 0 ? 1 : g === 1 ? ratio : (1 + ratio) / 2;
       const rate = BASE_RATE_FT * factor * (1 + r.normal(0, g === 1 ? 0.12 : 0.09));
       const payFactor = g === 0 ? 1 : g === 1 ? payRatio : (1 + payRatio) / 2;
@@ -170,13 +206,18 @@ export class MockEngine {
       this.drivers.push(d);
     }
     this.personaIds = [];
+    const todH = (this.t % DAY) / 3600;
     PERSONAS.forEach((p, k) => {
       const pr = mulberry32(hashString(p.name));
       const id = n + k;
-      const todayH = 18 - p.on;
+      const len = (xs) => xs.reduce((sum, [a, b]) => sum + (b - a), 0);
+      const past = p.shifts.filter(([, b]) => b <= 0);
+      const todayH = past.reduce((sum, [a, b]) => sum + Math.max(0, b - Math.max(a, -todH)), 0);
+      const total = len(p.shifts);
       const d = this._newDriver({
-        id, name: p.name, group: p.group, home: ZONE_BY_NAME[p.home], shift: { on: p.on, off: p.off }, scheduled: p.scheduled,
-        hours: p.before + todayH, todayH, rate: p.rate, pay: p.pay, busy: p.busy, text: p.text, persona: k,
+        id, name: p.name, group: p.group, home: ZONE_BY_NAME[p.home], shift: null, scheduled: total,
+        shifts: p.shifts.map(([a, b]) => [this.t + a * 3600, this.t + b * 3600]),
+        hours: len(past), todayH, rate: p.rate, pay: p.pay, busy: p.busy, text: p.text(Math.round(total)), persona: k,
         car: { car: CARS[pr.weighted(carW)][0], colour: pr.pick(COLOURS), plate: this._plate(pr), rating: round(pr.uniform(4.78, 4.97), 2) },
       });
       this.drivers.push(d);
@@ -189,7 +230,6 @@ export class MockEngine {
       const z = d.persona != null ? d.home : r.weighted(ZONE_LIST.map((zz, i) => zz.weight * (i === d.home ? 4 : 1)));
       d.pos = d.persona != null ? { lat: ZONE_LIST[z].lat, lon: ZONE_LIST[z].lon } : randomPointInZone(z, r);
       d.zone = zoneOf(d.pos.lat, d.pos.lon);
-      if (d.persona != null) d.idleSince = this.t - PERSONAS[d.persona].idleMin * 60;
       if (d.online && d.persona == null && r.next() < 0.55) this._warmTrip(d);
     }
   }
@@ -198,9 +238,9 @@ export class MockEngine {
    * cum = value so far (the dispatch score the rules balance, counted at assignment);
    * earned = take-home pay so far (driver share x fare, credited at drop-off).
    */
-  _newDriver({ id, name, group, home, shift, scheduled, hours, todayH, rate, pay, busy, car, text, persona = null }) {
+  _newDriver({ id, name, group, home, shift, shifts = null, scheduled, hours, todayH, rate, pay, busy, car, text, persona = null }) {
     return {
-      id, name, short: shortName(name), group, home, shift, scheduled: round(scheduled, 1), car, text, persona,
+      id, name, short: shortName(name), group, home, shift, shifts, scheduled: round(scheduled, 1), car, text, persona,
       online: false, override: null, manual: 0, pendingOffline: false,
       status: 'offline', pos: null, bearing: 0, zone: home, path: null, rideId: null, offerId: null,
       cum: rate * hours, earned: pay * hours, onlineSec: hours * 3600, busySec: hours * 3600 * busy,
@@ -287,6 +327,7 @@ export class MockEngine {
   }
   _scheduledOnline(d, t) {
     if (d.override != null) return d.override;
+    if (d.shifts) return d.shifts.some(([a, b]) => t >= a && t < b); // the demo drivers' own shifts
     const day = Math.floor(t / DAY);
     for (const k of [day, day - 1]) {
       const a = k * DAY + d.shift.on * 3600;
@@ -317,7 +358,7 @@ export class MockEngine {
       decision_id: decisionId ?? ride?.decisionId ?? null,
       manual: Boolean(ride?.manual || (driver && driver.manual > 0)),
       t: round(this.t, 1),
-      clock: clockOf(this.t),
+      clock: this._clock(this.t),
       text,
     });
     if (this.events.length > 400) this.events.splice(0, this.events.length - 400);
@@ -427,7 +468,7 @@ export class MockEngine {
         d.today.earned += ride.pay;
         d.trips += 1;
         d.today.trips += 1;
-        d.recent.unshift({ t: round(at, 1), clock: clockOf(at), ride_id: ride.id, earn: ride.pay, from: ride.pickup.name, to: ride.dropoff.name });
+        d.recent.unshift({ t: round(at, 1), clock: this._clock(at), ride_id: ride.id, earn: ride.pay, from: ride.pickup.name, to: ride.dropoff.name });
         d.recent = d.recent.slice(0, 10);
         d.rideId = null;
         d.idleSince = at;
@@ -540,10 +581,10 @@ export class MockEngine {
    * Score the candidates with `algo` (and the counterfactual rule `other`).
    * Live dispatch only sends drivers who would earn from the trip (`requireEarn`),
    * except for "nearest", which sends the closest driver whatever the trip is worth.
-   * `force` ('focus' or 'guarantee'): when no driver qualifies, the best-ranked one
-   * still gets the ride and the explanation says why (as the server does).
+   * `force` ('guarantee'): when no driver qualifies, the best-ranked one still gets
+   * the ride and the explanation says why (as the server does).
    */
-  _decide(ride, cands, algo, other, { record = true, requireEarn = false, spotlight = false, force = null } = {}) {
+  _decide(ride, cands, algo, other, { record = true, requireEarn = false, force = null } = {}) {
     const req = { tripKm: ride.distance_km, c: this._cMult(), destW: ZONE_LIST[ride.d].weight };
     const fleet = this._fleetStats();
     const info = cands.map(({ d, pickupKm }) => ({
@@ -572,8 +613,8 @@ export class MockEngine {
     let mine = rows(algo);
     let forced = false;
     if (!mine.best && force && requireEarn) {
-      // the rule would let the ride wait (no driver earns from it); demo focus and the
-      // service guarantee send its best-ranked driver instead
+      // the rule would let the ride wait (no driver earns from it); the service
+      // guarantee sends its best-ranked driver instead
       mine = rows(algo, false);
       forced = mine.best != null;
     }
@@ -593,18 +634,16 @@ export class MockEngine {
       };
     }
     const dec = {
-      id: this.nextDecisionId++, t: round(this.t, 1), clock: clockOf(this.t), ride_id: ride.id,
+      id: this.nextDecisionId++, t: round(this.t, 1), clock: this._clock(this.t), ride_id: ride.id,
       algorithm: algo, algorithm_name: ALGO_BY_ID[algo]?.name ?? algo,
       chosen_driver_id: mine.best.driver_id, chosen_name: mine.best.name,
       candidates: mine.keep.map(clean), counterfactual,
       explanation: explainChoice(algo, mine.best, runner, fmt),
-      spotlight: Boolean(spotlight),
     };
     if (forced) {
       const label = ruleLabel(algo, true);
       let why;
-      if (force === 'focus') why = 'it goes to the best-ranked of the drivers you are watching (demo focus)';
-      else if (ride.manual) why = 'a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one';
+      if (ride.manual) why = 'a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one';
       else {
         why = `after ${Math.round((this.t - ride.requested_at) / 60)} minutes of waiting a rider is never left waiting `
           + 'while a driver is free within reach, so it goes to the best-ranked one';
@@ -626,41 +665,23 @@ export class MockEngine {
     return ride ? ride.dropoff : this._posOf(d);
   }
 
-  /** Demo focus: the demo drivers plus any driver open in a Driver tab (CONTRACTS 6.2 rule 13). */
-  _focusIds() {
-    const ids = new Set(this.personaIds);
-    for (const d of this.drivers) if (d.manual > 0) ids.add(d.id);
-    return [...ids].sort((a, b) => a - b);
-  }
-
   /** Pickup radius: the usual one, growing 50% a minute for a rider-tab ride nobody can reach. */
   _radius(ride) {
-    if (!(ride.manual && this.guarantee)) return MAX_PICKUP_KM;
+    if (!ride.manual) return MAX_PICKUP_KM;
     const minutes = Math.floor(Math.max(0, this.t - ride.requested_at) / 60);
     return MAX_PICKUP_KM * Math.min(RADIUS_MAX_FACTOR, 1 + RADIUS_GROWTH_PER_MIN * minutes);
   }
 
-  /** Online focus drivers who can reach this ride, free now or after their current trip. */
-  _focusReach(ride) {
-    const r = this._radius(ride);
-    return this._focusIds().filter((id) => {
-      const d = this.drivers[id];
-      return d.online && this._scheduledOnline(d, this.t) && pathLengthKm(lPath(this._freeAt(d), ride.pickup)) <= r;
-    });
-  }
-
-  /** The names Ride.searching_among shows: focus drivers who can reach a searching rider-tab ride, else null. */
-  _searchingAmong(ride) {
-    if (!(ride.manual && this.spotlight && (ride.status === 'searching' || ride.status === 'offered'))) return null;
-    if (this.t - ride.requested_at >= SPOTLIGHT_FALLBACK_S) return null;
-    const names = this._focusReach(ride).map((id) => this.drivers[id].name);
-    return names.length ? names : null;
-  }
-
-  /** The Rider tab's default pickup: the place most demo drivers can reach (ties: the nearest to all). */
+  /**
+   * The Rider tab's default pickup: next to the drivers open in a Driver tab (free ones first),
+   * else where most demo drivers can reach; ties go to the place nearest to all of them.
+   */
   suggestedPickup() {
+    const manual = this.drivers.filter((d) => d.manual > 0);
     const all = this.personaIds.map((id) => this.drivers[id]);
-    const use = all.filter((d) => d.online).length ? all.filter((d) => d.online) : all;
+    const pick = [manual.filter((d) => d.online && d.status === 'idle'), manual.filter((d) => d.online),
+      all.filter((d) => d.online), all];
+    const use = pick.find((g) => g.length) ?? [];
     if (!use.length || !PLACE_LIST.length) return PLACE_LIST[0] ? latlon(PLACE_LIST[0]) : null;
     const free = use.map((d) => this._freeAt(d));
     const now = use.map((d) => this._posOf(d));
@@ -679,34 +700,12 @@ export class MockEngine {
       .sort((a, b) => a.requested_at - b.requested_at || a.id - b.id);
     if (!waiting.length) return;
     const taken = new Set();
-    const held = new Set();
-    const focus = this._focusIds();
-    if (this.spotlight && focus.length) {
-      // demo focus: a rider-tab ride first competes only among the idle focus drivers, and is
-      // held back from the fleet for SPOTLIGHT_FALLBACK_S while some focus driver can reach it
-      for (const ride of waiting) {
-        if (!ride.manual || this.t - ride.requested_at >= SPOTLIGHT_FALLBACK_S) continue;
-        const cands = this._candidates(ride, { taken, only: focus, maxKm: this._radius(ride) });
-        const res = cands.length
-          ? this._decide(ride, cands, this.algorithm, this._otherRule(this.algorithm), { requireEarn: true, spotlight: true, force: 'focus' })
-          : null;
-        if (res) {
-          const d = this.drivers[res.decision.chosen_driver_id];
-          taken.add(d.id);
-          ride.decisionId = res.decision.id;
-          if (d.manual > 0) this._makeOffer(ride, d, res);
-          else this._assign(ride, d, res.earn);
-        } else if (this._focusReach(ride).length) {
-          held.add(ride.id);
-        }
-      }
-    }
     for (const ride of waiting) {
-      if (ride.status !== 'searching' || held.has(ride.id)) continue;
+      if (ride.status !== 'searching') continue;
       const cands = this._candidates(ride, { taken, maxKm: this._radius(ride) });
       if (!cands.length) continue;
       // the service guarantee: a rider-tab ride at once, a background ride after a wait
-      const guaranteed = this.guarantee && (ride.manual || this.t - ride.requested_at >= GUARANTEE_AFTER_S - 1e-9);
+      const guaranteed = ride.manual || this.t - ride.requested_at >= GUARANTEE_AFTER_S - 1e-9;
       const res = this._decide(ride, cands, this.algorithm, this._otherRule(this.algorithm),
         { requireEarn: true, force: guaranteed ? 'guarantee' : null });
       if (!res) continue;
@@ -923,7 +922,6 @@ export class MockEngine {
     }
     return {
       id: r.id, status: r.status, manual: r.manual, rider_name: r.rider_name,
-      searching_among: this._searchingAmong(r),
       pickup: latlon(r.pickup), dropoff: latlon(r.dropoff),
       requested_at: r.requested_at, assigned_at: r.assigned_at, picked_at: r.picked_at, dropped_at: r.dropped_at,
       fare: r.fare, currency: CUR, distance_km: r.distance_km, duration_min: r.duration_min,
@@ -1054,14 +1052,20 @@ export class MockEngine {
       city: MOCK_CITY_META.id, city_name: MOCK_CITY_META.name,
       algorithm: this.algorithm, algorithm_name: ALGO_BY_ID[this.algorithm]?.name ?? this.algorithm,
       speed: this.speed, running: this.running, loading: false,
-      t: round(this.t, 1), clock: clockOf(this.t), sim_iso: isoOf(this.t), currency: CUR,
+      t: round(this.t, 1), clock: this._clock(this.t), sim_iso: this._iso(this.t), currency: CUR,
       traffic: this.traffic, surge: this.surge, persona_ids: [...this.personaIds],
-      demo_start_t: DEMO_START_T, n_drivers: this.drivers.length,
+      demo_start_t: this.startT, n_drivers: this.drivers.length,
       dispatch_interval_s: DISPATCH_S, offer_timeout_s: OFFER_TIMEOUT_S,
-      spotlight: this.spotlight, suggested_pickup: this.suggestedPickup(),
-      guarantee: this.guarantee, focus_ids: this._focusIds(), driver_share: DRIVER_SHARE,
+      suggested_pickup: this.suggestedPickup(), driver_share: DRIVER_SHARE,
+      timezone: this.window.timezone, local_start: this.window.local, data_window: [this.window.start, this.window.end],
     };
   }
+
+  /** "Fri 18:04": the simulated clock (the city's local weekday and time when the session began). */
+  _clock(t) { return clockOf(t, this.window.day0); }
+
+  /** The data's own date and time at `t` ("2024-03-01T18:04:00"). */
+  _iso(t) { return new Date(this.window.startMs + t * 1000).toISOString().slice(0, 19); }
 
   tick() {
     const drivers = [];
@@ -1078,7 +1082,7 @@ export class MockEngine {
         r.status === 'searching' ? -1 : drv]);
     }
     return {
-      type: 'tick', t: round(this.t, 1), clock: clockOf(this.t), speed: this.speed, running: this.running,
+      type: 'tick', t: round(this.t, 1), clock: this._clock(this.t), speed: this.speed, running: this.running,
       algorithm: this.algorithm, drivers, rides, metrics: null, events: [],
     };
   }
@@ -1184,8 +1188,9 @@ export class MockEngine {
     let dropoff;
     let involved;
     let title;
-    if (name === 'friday-6pm') {
-      title = 'Friday, 6 pm: who gets the next ride?';
+    if (name === 'ramesh-or-suresh') {
+      const [dd, hhmm] = this._clock(this.t).split(' ');
+      title = `${DAYS_FULL[dd]} ${hhmm}: ${firstName(R.name)} or ${firstName(S.name)}?`;
       const mid = { lat: (posR.lat + posS.lat) / 2, lon: (posR.lon + posS.lon) / 2 };
       const place = PLACE_LIST.reduce((b, p) => (haversineKm(p, mid) < haversineKm(b, mid) ? p : b));
       pickup = { lat: place.lat, lon: place.lon, name: place.name };
@@ -1224,17 +1229,20 @@ export class MockEngine {
     };
     const picks = `The old rule (equal weekly totals of value) sends ${firstName(k.chosen_name)}; FairFare (equal value per hour) sends ${firstName(o.chosen_name)}.`;
     let text;
-    if (name === 'friday-6pm') {
-      text = `${clockOf(this.t)}. A rider waits at ${pickup.name}. ${info(R)}; ${info(S)}. ${picks}`;
+    if (name === 'ramesh-or-suresh') {
+      text = `${this._clock(this.t)}. A rider waits at ${pickup.name}. ${info(R)}; ${info(S)}. ${picks}`;
     } else if (name === 'rush-hour') {
       text = `Traffic is 1.6× slower and demand is 50% higher. A long trip across the city: ${pickup.name} to ${dropoff.name}, ${fmtKm(ride.distance_km)}. ${picks}`;
     } else {
       const idle = M.status === 'idle' ? Math.max(0, (this.t - M.idleSince) / 60) : 0;
-      text = `${firstName(M.name)} has waited ${Math.round(idle)} min without a trip near ${pickup.name}. ${info(M)}. A rider appears nearby. ${picks}`;
+      const first = idle >= 1
+        ? `${firstName(M.name)} has waited ${Math.round(idle)} min without a trip near ${pickup.name}.`
+        : `${firstName(M.name)} has just started a shift near ${pickup.name}, a quiet part of town.`;
+      text = `${first} ${info(M)}. A rider appears nearby. ${picks}`;
     }
     const pk = Object.fromEntries(cands.map((c) => [c.d.id, c.pickupKm]));
     return {
-      name, title, text, center: [round5(pickup.lat), round5(pickup.lon)], t: round(this.t, 1), clock: clockOf(this.t),
+      name, title, text, center: [round5(pickup.lat), round5(pickup.lon)], t: round(this.t, 1), clock: this._clock(this.t),
       drivers: involved.map((d) => ({
         id: d.id, name: d.name, group: d.group, hours: round(d.onlineSec / 3600, 2), earnings: round(d.cum, 2),
         rate: round(d.cum / Math.max(d.onlineSec / 3600, 0.5), 2), busy_share: round(d.busySec / Math.max(d.onlineSec, 1), 3),

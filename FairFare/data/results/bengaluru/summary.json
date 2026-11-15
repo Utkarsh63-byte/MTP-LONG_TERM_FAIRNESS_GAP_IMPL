@@ -1,12 +1,11 @@
 {
  "city": "bengaluru",
- "created": "2026-11-14T21:07:07",
+ "created": "2026-11-15T20:08:57",
  "unit": "money",
  "episodes": 60,
  "algorithms": [
   "nearest",
   "greedy_eff",
-  "hungarian",
   "greedy",
   "reassign",
   "laf",
@@ -14,26 +13,23 @@
   "kang",
   "ours",
   "ours_hungarian",
-  "nash_hours",
-  "maxmin_rate"
+  "nash_hours"
  ],
  "skipped": {},
  "fleet": "base fleet, no demo personas",
  "dispatch": "train tables (trips before the test week)",
  "world": "all trips",
  "seconds": {
-  "nearest": 0.15,
+  "nearest": 0.16,
   "greedy_eff": 0.16,
-  "hungarian": 0.15,
-  "greedy": 0.17,
-  "reassign": 0.18,
-  "laf": 0.16,
-  "brp": 0.3,
-  "kang": 0.29,
-  "ours": 0.54,
-  "ours_hungarian": 0.3,
-  "nash_hours": 0.17,
-  "maxmin_rate": 0.25
+  "greedy": 0.19,
+  "reassign": 0.19,
+  "laf": 0.18,
+  "brp": 0.33,
+  "kang": 0.31,
+  "ours": 0.39,
+  "ours_hungarian": 0.32,
+  "nash_hours": 0.19
  },
  "notes": [
   "Full test week 2024-02-26 to 2024-03-03: 200 drivers, 2,706 requests (sample rate 0.0191, offered load 0.61).",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight, ArrowUpRight, BarChart3, BookOpen, Check, ChevronDown, Database, MonitorPlay,
+  ArrowRight, ArrowUpRight, BarChart3, BookOpen, Check, ChevronDown, Clock4, Database, MonitorPlay,
   CarFront, Scale, Smartphone, Users,
 } from 'lucide-react';
 import { useAsync, useBackend, useHref, useSession, useStoreApi } from '../api/backend';
@@ -9,7 +9,7 @@ import { SiteLayout, Card } from '../components/SiteLayout';
 import { Wordmark } from '../components/Wordmark';
 import { ErrorBox } from '../components/ErrorBox';
 import { Skeleton, Spinner } from '../components/Skeleton';
-import { FAMILIES, familyColor } from '../lib/format';
+import { FAMILIES, familyColor, fmtLocalClock, fmtPct, fmtRatio, sessionDataDay } from '../lib/format';
 import { FAMILY_ORDER } from '../api/contract';
 
 function Step({ n, title, children, right }) {
@@ -57,30 +57,98 @@ function CityCard({ city, selected, onSelect }) {
   );
 }
 
-function AlgoOption({ a, selected, onSelect }) {
+/** One rule in the chooser: a radio with the rule's name and its thesis gaps. */
+function RuleRow({ a, selected, onSelect }) {
   const disabled = a.available === false || a.trained === false;
   return (
     <button
       type="button"
-      onClick={onSelect}
+      role="radio"
+      aria-checked={selected}
       disabled={disabled}
-      aria-pressed={selected}
-      className={`w-full rounded-2xl px-3.5 py-3 text-left transition-all duration-150 ${selected ? 'bg-neutral-950 text-white shadow-lg' : 'bg-white ring-1 ring-black/[0.06] hover:ring-black/20'} ${disabled ? 'cursor-not-allowed opacity-45' : ''}`}
+      onClick={onSelect}
+      className={`group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors duration-150 ${selected ? 'bg-neutral-950 text-white shadow-[0_10px_24px_-14px_rgba(0,0,0,0.7)]' : 'hover:bg-black/[0.035]'} ${disabled ? 'cursor-not-allowed opacity-45' : ''}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[14px] font-semibold leading-snug tracking-tight">{a.name}</span>
-        {selected && <Check size={16} strokeWidth={3} className="mt-0.5 shrink-0 text-accent" />}
-      </div>
-      <p className={`mt-1 text-[12.5px] leading-snug ${selected ? 'text-white/70' : 'text-neutral-500'}`}>{a.short}</p>
-      {(a.gaps?.length > 0 || disabled) && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {a.gaps?.map((g) => (
-            <span key={g} className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold ${selected ? 'bg-white/15 text-white' : 'bg-accent-50 text-accent-600'}`}>Gap {g}</span>
-          ))}
-          {disabled && <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700">not trained here</span>}
-        </div>
+      <span className={`grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full transition-colors ${selected ? 'bg-accent' : 'ring-2 ring-inset ring-neutral-300 group-hover:ring-neutral-400'}`}>
+        {selected && <Check size={11} strokeWidth={4} className="text-white" />}
+      </span>
+      <span className="min-w-0 flex-1 text-[14.5px] font-semibold leading-snug tracking-tight">{a.name}</span>
+      {disabled ? (
+        <span className="shrink-0 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700">not trained here</span>
+      ) : a.gaps?.length > 0 && (
+        <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold tabular ${selected ? 'bg-white/15 text-white' : 'bg-accent-50 text-accent-600'}`}>
+          Gaps {a.gaps.join(' · ')}
+        </span>
       )}
     </button>
+  );
+}
+
+function Fact({ label, children }) {
+  return (
+    <div className="rounded-2xl bg-neutral-50 px-4 py-3 ring-1 ring-black/[0.04]">
+      <dt className="text-[11px] font-bold uppercase tracking-[0.1em] text-neutral-500">{label}</dt>
+      <dd className="mt-1 text-[14px] font-medium leading-snug text-neutral-900">{children}</dd>
+    </div>
+  );
+}
+
+function Stat({ label, value, sub }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[22px] font-bold leading-none tracking-tight tabular">{value}</div>
+      <div className="mt-1.5 text-[12px] font-medium leading-snug text-neutral-600">{label}</div>
+      {sub && <div className="text-[11.5px] leading-snug text-neutral-400">{sub}</div>}
+    </div>
+  );
+}
+
+/** The chosen rule: what it does, what it calls fair, and what it did in the city's offline week. */
+function RuleDetail({ a, city, results, href }) {
+  const rows = results?.rows ?? [];
+  const row = rows.find((r) => r.algorithm === a.id) ?? null;
+  const best = rows.reduce((m, r) => (Number.isFinite(r.total_value) && r.total_value > m ? r.total_value : m), -Infinity);
+  return (
+    <section data-testid="rule-detail" aria-live="polite" className="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-black/[0.06] lg:sticky lg:top-6">
+      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-500">
+        <span className="h-2.5 w-2.5 rounded-full" style={{ background: familyColor(a.family) }} />
+        {FAMILIES[a.family]?.name ?? a.family}
+      </div>
+      <h3 className="mt-2 text-[24px] font-extrabold leading-tight tracking-tight">{a.name}</h3>
+      <p className="mt-2 text-[15px] leading-relaxed text-neutral-600">{a.short}</p>
+      {(a.gaps?.length > 0 || a.model) && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {a.gaps?.map((g) => (
+            <span key={g} className="rounded-md bg-accent-50 px-2 py-0.5 text-[11.5px] font-semibold text-accent-600">Gap {g}</span>
+          ))}
+          {a.model && <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11.5px] font-semibold text-neutral-600">Learned value table</span>}
+        </div>
+      )}
+      <dl className="mt-5 grid gap-2.5 sm:grid-cols-2">
+        {a.fair_means && <Fact label="Fair means">{a.fair_means}</Fact>}
+        {a.matching && <Fact label="Matching">{a.matching}</Fact>}
+      </dl>
+      {row && city && (
+        <div className="mt-5 border-t border-black/[0.06] pt-4">
+          <div className="text-[12.5px] font-semibold text-neutral-500">Offline test week in {city.name}</div>
+          <div className="mt-3 grid grid-cols-3 gap-4">
+            <Stat label="Value per hour, part-time ÷ full-time" value={fmtRatio(row.rate_ratio)} sub="1.00 = equal" />
+            <Stat label="Total value" value={best > 0 ? fmtPct(row.total_value / best) : '–'} sub="of the best rule here" />
+            <Stat label="Requests served" value={fmtPct(row.service_rate)} />
+          </div>
+        </div>
+      )}
+      <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-[13.5px] font-semibold">
+        <Link to={href(`/learn#algo-${a.id}`)} className="inline-flex items-center gap-1 text-neutral-900 underline decoration-neutral-300 underline-offset-4 hover:decoration-neutral-900">
+          How it decides <ArrowRight size={14} />
+        </Link>
+        {city && (
+          <Link to={href(`/results?city=${city.id}`)} className="inline-flex items-center gap-1 text-neutral-600 underline decoration-neutral-300 underline-offset-4 hover:text-neutral-900 hover:decoration-neutral-900">
+            Every rule in {city.name} <ArrowRight size={14} />
+          </Link>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -102,6 +170,13 @@ function LaunchCard({ to, testId, icon: Icon, title, text, accent }) {
       <span className="mt-1 text-[14px] leading-snug text-white/65">{text}</span>
     </a>
   );
+}
+
+/** "Started at Bengaluru's local time (Fri 18:00) · replaying Fri 1 Mar 2024 · speed 10×". */
+function startLine(session) {
+  const speed = `speed ${session.speed}×`;
+  if (!session.local_start) return `Simulated clock ${session.clock} · ${speed}`;
+  return `Started at ${session.city_name}'s local time (${fmtLocalClock(session.local_start)}) · replaying ${sessionDataDay(session)} · ${speed}`;
 }
 
 export default function Home() {
@@ -126,6 +201,8 @@ export default function Home() {
   }, [session, algo]);
 
   const algos = useAsync(() => (city ? backend.algorithms(city) : Promise.resolve(null)), [backend, city]);
+  // the city's offline week, for the chosen rule's numbers (none yet: the card just leaves them out)
+  const results = useAsync(() => (city ? backend.results(city).catch(() => null) : Promise.resolve(null)), [backend, city]);
   const selectedCity = cities.data?.find((c) => c.id === city) ?? null;
   const grouped = useMemo(() => {
     const out = {};
@@ -133,6 +210,7 @@ export default function Home() {
     return out;
   }, [algos.data]);
   const algoId = algo ?? 'ours';
+  const chosen = algos.data?.find((a) => a.id === algoId) ?? algos.data?.find((a) => a.id === 'ours') ?? algos.data?.[0] ?? null;
 
   const start = async () => {
     setStarting(true);
@@ -203,23 +281,32 @@ export default function Home() {
       {/* 2. algorithm */}
       <section className="mb-12">
         <Step n={2} title="Choose the dispatch rule" />
+        <p className="-mt-1 mb-4 max-w-2xl text-[14.5px] leading-relaxed text-neutral-600">
+          The rule decides which free driver gets each ride. Pick one to see what it calls fair and what it did in this city&apos;s offline week.
+        </p>
         {algos.error ? (
           <ErrorBox error={algos.error} onRetry={algos.reload} title="Could not load the rules" />
         ) : !algos.data ? (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-64" rounded="rounded-3xl" />)}</div>
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <Skeleton className="h-[560px]" rounded="rounded-3xl" />
+            <Skeleton className="h-80" rounded="rounded-3xl" />
+          </div>
         ) : (
-          <div className="grid items-start gap-5 md:grid-cols-2 lg:grid-cols-4">
-            {FAMILY_ORDER.filter((f) => grouped[f]?.length).map((f) => (
-              <div key={f} className={`rounded-3xl p-4 ${f === 'yours' ? 'bg-accent-50 ring-1 ring-accent/30' : 'bg-black/[0.025]'}`}>
-                <div className="mb-3 flex items-center gap-2 px-1">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: familyColor(f) }} />
-                  <span className="text-[12px] font-bold uppercase tracking-[0.12em] text-neutral-600">{FAMILIES[f]?.name ?? f}</span>
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <div role="radiogroup" aria-label="Dispatch rule" className="rounded-3xl bg-white p-2 shadow-sm ring-1 ring-black/[0.06]">
+              {FAMILY_ORDER.filter((f) => grouped[f]?.length).map((f, i) => (
+                <div key={f} className={i ? 'mt-1 border-t border-black/[0.05] pt-1' : ''}>
+                  <div className="flex items-center gap-2 px-3 pb-1 pt-2.5">
+                    <span className="h-2 w-2 rounded-full" style={{ background: familyColor(f) }} />
+                    <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-neutral-500">{FAMILIES[f]?.name ?? f}</span>
+                  </div>
+                  {grouped[f].map((a) => (
+                    <RuleRow key={a.id} a={a} selected={a.id === chosen?.id} onSelect={() => { setAlgo(a.id); setStarted(false); }} />
+                  ))}
                 </div>
-                <div className="space-y-2">
-                  {grouped[f].map((a) => <AlgoOption key={a.id} a={a} selected={a.id === algoId} onSelect={() => { setAlgo(a.id); setStarted(false); }} />)}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            {chosen && <RuleDetail a={chosen} city={selectedCity} results={results.data} href={href} />}
           </div>
         )}
       </section>
@@ -241,7 +328,7 @@ export default function Home() {
                   <div className="mt-1 text-[18px] font-bold tracking-tight">
                     {session.city_name} · {session.algorithm_name}
                   </div>
-                  <div className="text-[13px] text-neutral-500 tabular">Simulated clock {session.clock} · speed {session.speed}×</div>
+                  <div className="text-[13px] text-neutral-500 tabular">{startLine(session)}</div>
                 </div>
               ) : (
                 <Skeleton className="h-12 w-72" />
@@ -258,6 +345,13 @@ export default function Home() {
               {!starting && !loading && <ArrowRight size={18} />}
             </button>
           </div>
+          <p className="mt-4 flex items-start gap-2 text-[13px] leading-relaxed text-neutral-500">
+            <Clock4 size={15} className="mt-0.5 shrink-0 text-neutral-400" />
+            <span>
+              Each session starts at the city&apos;s local time right now, on the same weekday in the city&apos;s trip data,
+              with the five days before it already played. Restart begins again from the new local time.
+            </span>
+          </p>
           {startError && <ErrorBox className="mt-4" error={startError} onRetry={start} title="Could not start the session" />}
           {ready && (
             <div className={`mt-7 grid gap-4 md:grid-cols-3 ${started ? 'animate-fade-in' : ''}`}>

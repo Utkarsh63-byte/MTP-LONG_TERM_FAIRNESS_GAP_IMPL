@@ -1,5 +1,10 @@
 # Spec: new allocation rules + Learn content (agent: algorithms)
 
+> Updated in user test 3: the app keeps ten rules. `hungarian` ("Batch optimal
+> matching") and `maxmin_rate` ("Max-min value per hour") were removed everywhere;
+> the optimal-matching helper they shared stays (`new_policies._optimal_matching`,
+> used by `ours_hungarian` and `nash_hours`, tested against scipy).
+
 Read first: `docs/CONTRACTS.md` (sections 0, 3, 4, 7 `Learn`),
 `backend/fairfare/algorithms/registry.py` (how rules register, `explain`, `resync`,
 `FleetState`), the research methods you build on (read-only):
@@ -32,9 +37,6 @@ ever propose feasible pairs, at most one per request and per driver.
   driver with the smallest pickup distance `scenario.graph.dist[drv_node, req_o]`
   (store the graph at reset); ties by higher utility. Assigns even when utility is
   low (that is what "nearest" does). Explain: score = -pickup_km.
-* `hungarian`: maximum-total-utility matching per batch on `ctx.utility`
-  honouring `ctx.feasible`, positive utility only (reuse
-  `ltf.methods.classical._hungarian`).
 * `ours_hungarian`: FairFare's learned scores solved as one optimal matching
   (the DiDi KDD 2018 idea: learned values + KM matching). Build with
   `registry.new_momaql("ours", cfg, K)` + `registry.load_value_table(agent, "ours",
@@ -53,22 +55,19 @@ ever propose feasible pairs, at most one per request and per driver.
   without the `h_j` weights, Nash welfare on rates equals Nash welfare on totals
   (`sum log(o/H) = sum log o - const`), so the hours weights are what make it
   hours-aware.
-* `maxmin_rate`: requests in arrival order; candidates = free feasible drivers with
-  `u >= 0.75 * max_u` and `u > 0` (a 25% value-loss budget per request); pick the
-  lowest pay per hour so far `o_j / max(h_j, 1.0)`; ties by higher u; update the
-  local `o_j` within the batch.
 
 `sync(state)` may be a no-op for rules that read `ctx` directly.
 
 Tests (`tests/test_new_policies.py`): each rule registered and `available` in
 `registry.list_algorithms()`; each runs in Environment on the tiny city with
 `n_assigned > 0`; every proposed pair feasible, unique rows and columns;
-`nearest` picks the closest on a hand-made SlotContext; `hungarian` total utility
->= greedy_eff's on random batches; `ours_hungarian` with a zero value table and
+`nearest` picks the closest on a hand-made SlotContext; the optimal-matching helper
+equals scipy's best total and is >= greedy_eff's on random batches; `ours_hungarian`
+with a zero value table and
 the same omegas gets total scalarised score >= sequential MOMAQL on a batch;
 `nash_hours` prefers the lower-rate driver for equal utility and reduces to
-"maximise utility" when all rates are equal; `maxmin_rate` respects the 25%
-budget; `explain_candidates` identity holds; `ours_hungarian` raises
+"maximise utility" when all rates are equal; `explain_candidates` identity holds;
+`ours_hungarian` raises
 FileNotFoundError without a model unless `allow_untrained=True`.
 
 ## 2. Learn content (`learn.py`)
@@ -88,8 +87,8 @@ by running the real policy classes, never typed.
   `ltf.methods.base.calibrate_omegas` on a toy result object; resync policies to
   the toy state with `registry.resync`; then for each rule compute
   `registry.explain(...)` and its actual choice (`assign`).
-* `algorithms`: for nearest, greedy_eff, hungarian, greedy, reassign, laf, brp,
-  kang, ours, ours_hungarian, nash_hours, maxmin_rate: `how` (plain English, 2-4
+* `algorithms`: for nearest, greedy_eff, greedy, reassign, laf, brp,
+  kang, ours, ours_hungarian, nash_hours: `how` (plain English, 2-4
   sentences, for a student revising), `formula` (plain-text math), `strengths`,
   `weaknesses`, `paper` (citation or "used in practice"), `choice`/`choice_name`,
   `steps` (each `{"title","text","rows"}` with the computed numbers per driver:
@@ -99,8 +98,9 @@ by running the real policy classes, never typed.
 * `concepts`: utility (paper vs time-aware, Gap 1a), variance and the law of total
   variance (within + between), totals vs pay per hour (the blind spot: equal totals
   with 40 h vs 10 h), utilisation / access fairness (Gap 2), omega scaling, the
-  MOMAQL value table and TD learning, greedy vs Hungarian matching, Nash welfare,
-  max-min fairness, why the dispatcher must not see test-week traffic (leakage).
+  MOMAQL value table and TD learning, greedy vs optimal (Hungarian) matching (which
+  rules match optimally), Nash welfare, pay vs value, why the dispatcher must not see
+  test-week traffic (leakage).
   Each `{"id","title","text","formula"}`, plain language.
 * `td_demo`: a tiny computed TD(0) example with the MOMAQL update
   `V(s) <- V(s) + alpha * (r + gamma^k * V(s') - V(s))` (alpha 0.1, gamma 0.9),

@@ -1,6 +1,18 @@
 {
- "source": "backend/tests/test_live.py, fairfare/geocode.py, fairfare/api/app.py and GET /api/suggestions (live)",
+ "source": "scripts/server_keys.py: backend/tests/test_live.py, tests/test_api.py, fairfare/geocode.py, fairfare/api/app.py and the tiny city's suggestions",
  "shapes": {
+  "Algorithm": [
+   "available",
+   "fair_means",
+   "family",
+   "gaps",
+   "id",
+   "matching",
+   "model",
+   "name",
+   "short",
+   "trained"
+  ],
   "Candidate": [
    "access_penalty",
    "busy_share",
@@ -43,7 +55,6 @@
    "explanation",
    "id",
    "ride_id",
-   "spotlight",
    "t"
   ],
   "DriverCard": [
@@ -230,7 +241,6 @@
    "requested_at",
    "rider_name",
    "route",
-   "searching_among",
    "status"
   ],
   "SearchResult": [
@@ -254,22 +264,22 @@
    "city_name",
    "clock",
    "currency",
+   "data_window",
    "demo_start_t",
    "dispatch_interval_s",
    "driver_share",
-   "focus_ids",
-   "guarantee",
    "loading",
+   "local_start",
    "n_drivers",
    "offer_timeout_s",
    "persona_ids",
    "running",
    "sim_iso",
    "speed",
-   "spotlight",
    "suggested_pickup",
    "surge",
    "t",
+   "timezone",
    "traffic"
   ],
   "Story": [

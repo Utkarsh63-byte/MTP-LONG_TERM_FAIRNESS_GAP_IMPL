@@ -61,6 +61,32 @@ Agent specs: [docs/specs/](docs/specs/). How to run: [README.md](README.md).
 - [x] Copy audit: "pay" only for take-home money, "value" for the rules' score; vague and
       internal wording removed (frontend 288 tests, backend 279 tests)
 
+## User test 3 - a proper app (tests first)
+User asks: keep 10 rules (drop "Batch optimal matching" and "Max-min value per hour"
+everywhere), no confusing switches, start each city at its current local time, a
+cleaner "Choose the dispatch rule", then test in depth and explain everything.
+- [x] A. Ten rules: registry (with `fair_means` / `matching` words), new_policies, Learn
+      (matching concept now names the rules that match optimally; max-min concept gone),
+      live explanations, handbook (48 pages, 35 drill questions), tests, offline results
+      (rerun: the ten rules' numbers are byte-identical; stale frames deleted), frontend
+      mocks and fixtures, docs
+- [x] B. No switches: "Demo focus" removed (every rider-tab ride competes fleet-wide; the
+      suggested pickup sits next to the Driver-tab drivers); the service guarantee is
+      always on (app service layer, same for every rule, said in "Why this driver?")
+- [x] C. Current local time: each live session starts at the city's local weekday and
+      time (meta.timezone) mapped into a 7-day window of real data with 5-6 days of
+      history; Restart starts again from the new current time; personas' shifts are
+      relative to the start; Session has `timezone`, `local_start`, `data_window`
+- [x] D. Frontend: switches and demo-focus copy gone, Home rule chooser redesigned (radio
+      list by family + detail card with the city's offline numbers), Control room clock
+      says "Replaying <day of data>", Rider shows "N free drivers within 2 km", story
+      "Ramesh or Suresh?" (was "Friday 6 pm"), mock parity (Bengaluru time)
+- [x] E. Tested: backend 323 passed (2 network skipped), slow NYC identity 3 passed,
+      frontend 288 passed; every weekday and edge times of the mapping; e2e 4 rides each
+      in New York, Chicago and Bengaluru (all completed; offers reach a Driver tab exactly
+      when the rule picks that driver); restart re-maps all three cities; screenshots
+- [x] F. Docs (CONTRACTS, README, specs), local commit
+
 ## Phase 4 - finish
 - [x] Full test run: backend 260 passed (2 network tests skipped), frontend 181 passed
 - [x] One-command start (`scripts/run.sh`), README with a 5-minute demo script

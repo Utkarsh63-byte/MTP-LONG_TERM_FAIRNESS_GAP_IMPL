@@ -18,18 +18,22 @@ import copy
 import dataclasses
 import json
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
 from .. import paths
 from ..bundle import (WEEK_SLOTS, CityBundle, load_bundle, load_bundle_from_path,
-                      schedule_row, shift_starts)
+                      research_cache_writes_blocked, schedule_row, shift_starts)
 from . import people
 
-DEMO_DAY, DEMO_HOUR = 4, 18          # the live demo starts on day 4 at 18:00
+DEMO_DAY, DEMO_HOUR = 4, 18          # fixed runtimes (tests, offline) start on day 4, 18:00
 OMEGAS_FILE = "omegas.json"
+LIVE_WINDOW_DAYS = 7                 # a live session runs on 7 days of real data ...
+LIVE_HISTORY_DAYS = 5                # ... and starts 5 to 6 days into them
 
 
 # --------------------------------------------------------------------------
@@ -181,6 +185,123 @@ def seasonal_naive_week(cfg, sc, bundle: CityBundle | None = None, weeks: int = 
                     offered_load=float("nan"))
 
 
+# --------------------------------------------------------------------------
+# live sessions start at the city's current local time
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class LiveWindow:
+    """Seven days of data around the city's local weekday and time.
+
+    ``start``/``end`` are data dates (00:00, end exclusive); the live clock starts
+    ``start_t`` seconds after ``start``, on the same weekday and time of day as
+    ``local`` (the city's wall clock when the session was built, ISO with offset).
+    """
+
+    start: str
+    end: str
+    start_t: float
+    local: str
+    timezone: str
+
+
+def zone_of(meta: dict) -> ZoneInfo:
+    return ZoneInfo(str(meta.get("timezone") or "UTC"))
+
+
+def live_window(meta: dict, now: datetime | None = None) -> LiveWindow:
+    """Map the city's current local time onto the same weekday and time in the data.
+
+    The data are the training week followed by the test week. Among the days that
+    leave ``LIVE_HISTORY_DAYS`` full days before them and the rest of a
+    ``LIVE_WINDOW_DAYS`` window after them, the latest with the same weekday is
+    used, so the window is 7 days from 00:00 five days earlier: 5 to 6 days of
+    history before the start and 1 to 2 days after it. A naive ``now`` is UTC.
+    """
+    tz = zone_of(meta)
+    now = datetime.now(timezone.utc) if now is None else now
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    local = now.astimezone(tz)
+    d0 = date.fromisoformat(str(meta["train_week"][0]))
+    d1 = date.fromisoformat(str(meta["test_week"][1]))
+    if date.fromisoformat(str(meta["train_week"][1])) != date.fromisoformat(
+            str(meta["test_week"][0])):
+        raise ValueError("live sessions need the training week right before the test week")
+    span = (d1 - d0).days
+    after = LIVE_WINDOW_DAYS - LIVE_HISTORY_DAYS
+    days = [d0 + timedelta(days=k) for k in range(LIVE_HISTORY_DAYS, span - after + 1)
+            if (d0 + timedelta(days=k)).weekday() == local.weekday()]
+    if not days:
+        raise ValueError(f"the data ({d0} to {d1}) are too short for a live window")
+    start = days[-1] - timedelta(days=LIVE_HISTORY_DAYS)
+    tod = local.hour * 3600 + local.minute * 60 + local.second + local.microsecond / 1e6
+    return LiveWindow(start=start.isoformat(),
+                      end=(start + timedelta(days=LIVE_WINDOW_DAYS)).isoformat(),
+                      start_t=float(LIVE_HISTORY_DAYS * 86400 + tod),
+                      local=local.isoformat(timespec="seconds"), timezone=str(tz.key))
+
+
+def _fleet_window(fleet, offset_slots: int, timeline):
+    """Research `DriverPopulation` from the fleet's real schedules, training week then
+    test week, from `offset_slots` after the training week starts."""
+    from ltf.sim.drivers import DriverPopulation
+
+    both = np.concatenate([np.asarray(fleet.online_train, bool),
+                           np.asarray(fleet.online_test, bool)], axis=1)
+    T = timeline.n_slots
+    online = both[:, offset_slots:offset_slots + T].copy()
+    if online.shape[1] != T:
+        raise ValueError("the live window runs past the fleet's schedules")
+    starts = shift_starts(online)
+    return DriverPopulation(
+        group=np.asarray(fleet.group, np.int8).copy(),
+        archetype=np.asarray(fleet.archetype, np.int8).copy(),
+        target_hours=(online.sum(axis=1) * timeline.slot_hours).astype(np.float32),
+        home_node=np.asarray(fleet.home_node, np.int16).copy(),
+        online=online, shift_start=starts,
+        n_shifts=starts.sum(axis=1).astype(np.int32),
+        slot_hours=timeline.slot_hours)
+
+
+def build_window_scenario(bundle: CityBundle, cfg, start: str, end: str, seed=None):
+    """Research `Scenario` for [start, end) inside the training + test weeks.
+
+    Same building blocks as the test-week scenario; the request sample rate must be
+    pinned (``cfg.protocol.sample_rate``) so the load matches the trained one.
+    """
+    from ltf.sim.requests import (calibrate_sample_rate, estimate_occupancy_slots,
+                                  refine_sample_rate)
+    from ltf.sim.scenario import Scenario
+    from ltf.utility import UtilityModel
+
+    c = copy.deepcopy(cfg)
+    if c.protocol.sample_rate is None:
+        raise ValueError("pin the sample rate before building a live window")
+    c.protocol.test_start, c.protocol.test_end = str(start), str(end)
+    if bundle.meta.get("pipeline") == "research":
+        from ltf.sim.scenario import build_scenario as research_build
+        with research_cache_writes_blocked():
+            return research_build(c, start=str(start), end=str(end), seed=seed)
+    if c.time.slot_minutes != 5:
+        raise ValueError("bundle fleets are stored in 5-minute slots")
+    meta = bundle.meta
+    tl = make_timeline(start, end, slot_minutes=c.time.slot_minutes, epoch=bundle.epoch)
+    off_days = (date.fromisoformat(str(start))
+                - date.fromisoformat(str(meta["train_week"][0]))).days
+    drivers = _fleet_window(bundle.fleet(), off_days * c.time.slots_per_day, tl)
+    graph = bundle.road_graph()
+    tt = bundle.travel_time("world")
+    trips = bundle.trips()
+    um = UtilityModel(c, graph, tt, fare_per_km=float(meta["fare_per_km"]))
+    occ = estimate_occupancy_slots(c, tl, trips, tt, graph)
+    rate0 = calibrate_sample_rate(c, tl, trips, online_slots=int(drivers.online_slots.sum()),
+                                  occupancy_slots=occ)
+    _rate, requests, load = refine_sample_rate(c, tl, trips, drivers, um, rate0, seed)
+    return Scenario(cfg=c, timeline=tl, drivers=drivers, requests=requests, graph=graph,
+                    tt=tt, demand=bundle.demand(), utility=um, n_nodes=bundle.n_nodes,
+                    offered_load=load)
+
+
 def dispatch_utility_for(sc, bundle: CityBundle):
     """Utility model on the dispatcher tables (trips before the test week only)."""
     from ltf.utility import UtilityModel
@@ -263,15 +384,24 @@ def persona_homes(demand, n_nodes: int, dist=None, reach_km: float | None = None
     return {"busiest": ramesh, "second": int(suresh), "quiet": mohan}
 
 
-def append_personas(sc):
-    """The scenario with Ramesh, Suresh and Mohan appended as the last drivers."""
+def persona_rows(start_slot: int, T: int, slot_minutes: int = 5) -> np.ndarray:
+    """The personas' online slots: their shifts are hours relative to `start_slot`
+    (the live start), clipped to the timeline."""
+    h0 = start_slot * slot_minutes / 60.0
+    return np.stack([schedule_row([(h0 + a, h0 + b) for a, b in p["shifts"]], T=T,
+                                  slot_minutes=slot_minutes) for p in people.PERSONAS])
+
+
+def append_personas(sc, start_slot: int):
+    """The scenario with Ramesh, Suresh and Mohan appended as the last drivers, all
+    three starting a fresh shift at `start_slot`."""
     from ltf.sim.drivers import DriverPopulation
 
     dr = sc.drivers
     T = sc.timeline.n_slots
     homes = persona_homes(sc.demand, sc.n_nodes, dist=sc.graph.dist,
                           reach_km=0.8 * float(sc.utility.cfg.utility.max_pickup_km))
-    rows = np.stack([schedule_row(p["shifts"], T=WEEK_SLOTS)[:T] for p in people.PERSONAS])
+    rows = persona_rows(int(start_slot), T, int(sc.timeline.slot_minutes))
     starts = shift_starts(rows)
     pop = DriverPopulation(
         group=np.r_[dr.group, [p["group"] for p in people.PERSONAS]].astype(np.int8),
@@ -306,6 +436,8 @@ class CityRuntime:
     node_lon: np.ndarray
     demo_start_slot: int
     base_drivers: int
+    demo_start_t: float = 0.0        # seconds after the timeline start (to the second)
+    window: LiveWindow | None = None  # set for live sessions (current local time)
 
     @property
     def timeline(self):
@@ -332,8 +464,14 @@ def base_driver_names(bundle: CityBundle, n: int) -> list[str]:
 
 
 def load_runtime(city_id: str, personas: bool = True, unit: str = "money",
-                 bundle_path=None, models_dir=None) -> CityRuntime:
-    """Everything the live app and the offline experiments need for one city."""
+                 bundle_path=None, models_dir=None,
+                 window: LiveWindow | None = None) -> CityRuntime:
+    """Everything the live app and the offline experiments need for one city.
+
+    Without `window`: the city's test week, starting on day 4 at 18:00 (offline
+    results and tests). With a `window` (see :func:`live_window`): those 7 days of
+    data, starting at the mapped local time.
+    """
     bundle = (load_bundle_from_path(bundle_path) if bundle_path is not None
               else load_bundle(city_id))
     mdir = Path(models_dir) if models_dir is not None else paths.models_dir(bundle.id)
@@ -341,26 +479,48 @@ def load_runtime(city_id: str, personas: bool = True, unit: str = "money",
     om = read_omegas(mdir, unit)
     if om is not None and om.get("sample_rate"):
         cfg.protocol.sample_rate = float(om["sample_rate"])
-    sc = build_scenario(bundle, cfg, week="test")
-    if om is None:
-        om = calibrate_city_omegas(bundle, cfg, test_sc=sc)
+    if window is None:
+        sc = build_scenario(bundle, cfg, week="test")
+        if om is None:
+            om = calibrate_city_omegas(bundle, cfg, test_sc=sc)
+    else:
+        if om is None:          # calibrate on the test week first: it also pins the rate
+            om = calibrate_city_omegas(bundle, cfg)
+            cfg.protocol.sample_rate = float(om["sample_rate"])
+        sc = build_window_scenario(bundle, cfg, window.start, window.end)
     apply_omegas(cfg, om)
+
+    slot_s = cfg.time.slot_minutes * 60.0
+    if window is None:
+        start_t = float(min(DEMO_DAY * cfg.time.slots_per_day
+                            + DEMO_HOUR * cfg.time.slots_per_hour,
+                            sc.timeline.n_slots - 1) * slot_s)
+    else:
+        start_t = float(min(window.start_t, (sc.timeline.n_slots - 1) * slot_s))
+    start_slot = int(start_t // slot_s)
 
     base_n = int(sc.drivers.n)
     names = base_driver_names(bundle, base_n)
     persona_ids: list[int] = []
     if personas:
-        sc = append_personas(sc)
+        sc = append_personas(sc, start_slot)
         names = names + people.persona_names(bundle.id, bundle.meta.get("country"))
         persona_ids = [base_n, base_n + 1, base_n + 2]
     cars = people.driver_cars(bundle.id, sc.drivers.n, bundle.meta.get("country"))
-    spd = cfg.time.slots_per_day
-    demo = min(DEMO_DAY * spd + DEMO_HOUR * cfg.time.slots_per_hour,
-               sc.timeline.n_slots - 1)
     return CityRuntime(
         city_id=bundle.id, bundle=bundle, meta=bundle.meta, cfg=cfg, scenario=sc,
         world_utility=sc.utility, dispatch_utility=dispatch_utility_for(sc, bundle),
         models_dir=mdir, omegas=om, driver_names=names, driver_cars=cars,
         persona_ids=persona_ids, node_lat=bundle.nodes.lat.to_numpy(float),
-        node_lon=bundle.nodes.lon.to_numpy(float), demo_start_slot=int(demo),
-        base_drivers=base_n)
+        node_lon=bundle.nodes.lon.to_numpy(float), demo_start_slot=start_slot,
+        base_drivers=base_n, demo_start_t=start_t, window=window)
+
+
+def load_live_runtime(city_id: str, now: datetime | None = None, unit: str = "money",
+                      bundle_path=None, models_dir=None) -> CityRuntime:
+    """A live session's runtime: 7 days of the city's data, starting at its current
+    local weekday and time (`now`, default the real clock)."""
+    bundle = (load_bundle_from_path(bundle_path) if bundle_path is not None
+              else load_bundle(city_id))
+    return load_runtime(bundle.id, personas=True, unit=unit, bundle_path=bundle.path,
+                        models_dir=models_dir, window=live_window(bundle.meta, now))

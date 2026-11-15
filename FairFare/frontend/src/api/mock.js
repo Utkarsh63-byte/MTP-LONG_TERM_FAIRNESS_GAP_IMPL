@@ -68,7 +68,7 @@ export class MockServer {
   }
 
   _sessionKey(s) {
-    return JSON.stringify([s.city, s.algorithm, s.speed, s.running, s.loading, s.traffic, s.surge, s.spotlight, s.guarantee, s.focus_ids]);
+    return JSON.stringify([s.city, s.algorithm, s.speed, s.running, s.loading, s.traffic, s.surge, s.local_start]);
   }
 
   _broadcast(type, msg, filter) {
@@ -283,14 +283,6 @@ export class MockServer {
     }
     if (action === 'traffic') e.traffic = num(0.5, 3);
     if (action === 'surge') e.surge = num(0.25, 4);
-    if (action === 'spotlight') {
-      if (typeof value !== 'boolean') fail(400, 'Spotlight must be true or false.');
-      e.spotlight = value;
-    }
-    if (action === 'guarantee') {
-      if (typeof value !== 'boolean') fail(400, 'The service guarantee must be true or false.');
-      e.guarantee = value;
-    }
     this._broadcastSession();
     return this.session();
   }

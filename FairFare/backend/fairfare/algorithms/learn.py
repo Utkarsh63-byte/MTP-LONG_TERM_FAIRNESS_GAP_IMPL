@@ -57,8 +57,8 @@ BACKGROUND = [   # (group, hours, earned, busy hours, trips)
     (1, 18, 3000.0, 14.0, 24),
 ]
 
-ALGO_ORDER = ["nearest", "greedy_eff", "hungarian", "greedy", "reassign", "laf", "brp",
-              "kang", "ours", "ours_hungarian", "nash_hours", "maxmin_rate"]
+ALGO_ORDER = ["nearest", "greedy_eff", "greedy", "reassign", "laf", "brp",
+              "kang", "ours", "ours_hungarian", "nash_hours"]
 LEARNED = ("brp", "kang", "ours", "ours_hungarian")
 UNTRAINED_NOTE = "Future value is 0 in this toy because the table is untrained."
 
@@ -443,22 +443,6 @@ TEXT = {
                        "Greedy order can miss a better total (see the matching concept)."],
         "paper": "Used in practice; the 'w/o fairness' ablation in Kang et al., ECML PKDD 2024.",
     },
-    "hungarian": {
-        "how": "Collects the requests of a batch and solves the assignment problem: the set "
-               "of driver-request pairs with the largest total value, each request and each "
-               "driver used at most once. FairFare uses the Hungarian (Kuhn-Munkres) method "
-               "and keeps only pairs with a positive value.",
-        "formula": "max sum_ij u_ij * x_ij   subject to  sum_j x_ij <= 1,  sum_i x_ij <= 1,  "
-                   "x_ij in {0, 1},  only pairs with u_ij > 0",
-        "strengths": ["Best possible total value for each batch.",
-                      "Exact, and fast for batches of this size.",
-                      "The standard batch dispatch method in industry."],
-        "weaknesses": ["Still no fairness.",
-                       "Optimal per batch only: it does not plan for later batches.",
-                       "Waiting to form a batch adds a little delay."],
-        "paper": "H. W. Kuhn, 'The Hungarian method for the assignment problem', Naval "
-                 "Research Logistics Quarterly, 1955. Used for batch dispatch in practice.",
-    },
     "greedy": {
         "how": "The paper's Greedy baseline. A pair's score is its value minus a fairness "
                "penalty: lambda times omega times how much the trip would change the "
@@ -585,21 +569,6 @@ TEXT = {
         "paper": "Nash social welfare (M. Kaneko, K. Nakamura, 'The Nash Social Welfare "
                  "Function', Econometrica, 1979); the hours weights are FairFare's variant.",
     },
-    "maxmin_rate": {
-        "how": "Helps the worst-off first. For each request it keeps the drivers whose value "
-               "is within 25% of the best on offer, then sends the one with the lowest pay "
-               "per hour so far. The 25% budget stops it from sending a far-away driver on "
-               "a near-worthless trip.",
-        "formula": "among j with u_rj >= 0.75 * max_j u_rj and u_rj > 0:  "
-                   "choose argmin_j o_j / max(h_j, 1 h)",
-        "strengths": ["Directly lifts the lowest pay per hour.", "Simple to explain.",
-                      "The value lost on each trip is bounded."],
-        "weaknesses": ["Request by request, no matching.",
-                       "The budget can block it (as in this example).",
-                       "Ignores the group structure and idle time."],
-        "paper": "Max-min (Rawlsian) fairness, J. Rawls, A Theory of Justice, 1971; also "
-                 "the native objective of REASSIGN (Lesmana et al., NeurIPS 2019).",
-    },
 }
 
 
@@ -607,8 +576,11 @@ TEXT = {
 # small computed examples shared by steps and concepts
 # --------------------------------------------------------------------------
 def _matching_example(w: ToyWorld) -> dict:
-    """Two requests, two drivers: greedy vs the Hungarian method, run for real."""
+    """Two requests, two drivers: the value-only greedy rule against the optimal
+    matching that FairFare + optimal matching and Nash welfare use, run for real."""
     from ltf.sim.env import SlotContext
+
+    from .new_policies import _optimal_matching
 
     u = np.array([[10.0, 8.0], [7.0, 1.0]]) * 10.0
     n = w.n
@@ -621,12 +593,14 @@ def _matching_example(w: ToyWorld) -> dict:
         group=w.group.copy(), online_total=w.ctx.online_total.copy())
     out = {"values": u.tolist(), "requests": ["Request A", "Request B"],
            "drivers": ["Driver 1", "Driver 2"]}
-    for algo in ("greedy_eff", "hungarian"):
-        pol = R.make_policy(algo, w.cfg, w.scenario)
-        pol.reset(w.scenario)
-        pairs = pol.assign(ctx)
-        out[algo] = {"pairs": [[int(i), int(j)] for i, j in pairs],
-                     "total": float(sum(u[i, j] for i, j in pairs))}
+    pol = R.make_policy("greedy_eff", w.cfg, w.scenario)
+    pol.reset(w.scenario)
+    found = {"greedy_eff": pol.assign(ctx),
+             "optimal": _optimal_matching(u, ctx.feasible & (u > 0.0))}
+    for key, pairs in found.items():
+        pairs = sorted((int(i), int(j)) for i, j in pairs)
+        out[key] = {"pairs": [[i, j] for i, j in pairs],
+                    "total": float(sum(u[i, j] for i, j in pairs))}
     return out
 
 
@@ -687,29 +661,17 @@ def _steps_nearest(f, pol, rows, chosen, ex):
     return steps, verdict
 
 
-def _steps_value_only(f, pol, rows, chosen, ex, algo):
+def _steps_greedy_eff(f, pol, rows, chosen, ex):
     c = f.by_id[chosen]
     others = _list([f"{o['name']} {_rs(o['value'])}" for o in _others(f, chosen)])
-    if algo == "greedy_eff":
-        last = _step("Decision",
-                     f"It takes the best pair: {c['name']} at {_rs(c['value'])}. With one "
-                     f"request there is nothing more to match.")
-        verdict = (f"Greedy, value only sends {c['name']}: his pairing is worth the most "
-                   f"({_rs(c['value'])}, against {others}).")
-    else:
-        last = _step("Solve the matching",
-                     f"With one request the optimal matching is simply the most valuable "
-                     f"pair, {c['name']} at {_rs(c['value'])}. With several requests it can "
-                     f"beat greedy: in the matching example it finds "
-                     f"{_rs(ex['hungarian']['total'])} where greedy gets "
-                     f"{_rs(ex['greedy_eff']['total'])}.")
-        verdict = (f"Batch optimal matching sends {c['name']}: with a single request the "
-                   f"best matching is the most valuable pair ({_rs(c['value'])}, against "
-                   f"{others}).")
     steps = [_value_step(f, chosen),
              _step("Score", "The score is the value itself; there is no fairness term.",
                    _score_rows(f, rows, chosen)),
-             last]
+             _step("Decision",
+                   f"It takes the best pair: {c['name']} at {_rs(c['value'])}. With one "
+                   f"request there is nothing more to match.")]
+    verdict = (f"Greedy, value only sends {c['name']}: his pairing is worth the most "
+               f"({_rs(c['value'])}, against {others}).")
     return steps, verdict
 
 
@@ -991,7 +953,7 @@ def _steps_ours_hungarian(f, pol, rows, chosen, ex):
               f"keeping only positive scores. With one request that is the top score: "
               f"{c['name']} ({_rs(r['score'])}). With several requests it can find a better "
               f"total than picking pairs one by one, as in the matching example "
-              f"({_rs(ex['hungarian']['total'])} vs {_rs(ex['greedy_eff']['total'])})."),
+              f"({_rs(ex['optimal']['total'])} vs {_rs(ex['greedy_eff']['total'])})."),
     ]
     return steps, _ours_verdict(f, "FairFare + optimal matching", chosen, rows)
 
@@ -1043,48 +1005,9 @@ def _steps_nash(f, pol, rows, chosen, ex):
     return steps, verdict
 
 
-def _steps_maxmin(f, pol, rows, chosen, ex):
-    c = f.by_id[chosen]
-    floor = rows[0]["budget_floor"]
-    best = max(f.cand, key=lambda x: x["value"])
-    budget = _cand_rows(f, chosen, ("value",))
-    for row in budget:
-        x = _row_of(rows, row["driver_id"])
-        row.update({"budget_floor": floor, "eligible": x["eligible"],
-                    "value_given_up": 1.0 - row["value"] / best["value"]})
-    elig = [f.by_id[x["driver_id"]] for x in rows if x["eligible"]]
-    outs = [f.by_id[x["driver_id"]] for x in rows if not x["eligible"]]
-    steps = [
-        _step("Value budget",
-              f"The best value on offer is {_rs(best['value'])} ({best['name']}), so only "
-              f"drivers whose trip is worth at least 75% of it, {_rs(floor)}, are eligible: "
-              f"{_list([e['name'] for e in elig]) or 'nobody'}.", budget),
-        _step("Lowest pay per hour among the eligible",
-              "Score = minus pay per hour so far (hours below 1 count as 1); drivers "
-              "outside the budget rank last.",
-              _score_rows(f, rows, chosen, keys=("eligible", "rate_so_far",
-                                                 "hours_so_far"))),
-    ]
-    out_text = _list([f"{o['name']} ({_rate(o['rate'])}, worth {_rs(o['value'])}, "
-                      f"{1 - o['value'] / best['value']:.0%} less)" for o in outs])
-    if len(elig) == 1:
-        dec = (f"Only {c['name']} is eligible, so he gets the ride at {_rate(c['rate'])}. "
-               f"Out of budget: {out_text}.")
-        verdict = (f"Max-min pay per hour sends {c['name']}: the 25% value budget rules out "
-                   f"{out_text}, so the only eligible driver gets the ride.")
-    else:
-        dec = (f"Among the eligible, {c['name']} has the lowest pay per hour "
-               f"({_rate(c['rate'])}) and gets the ride.")
-        verdict = (f"Max-min pay per hour sends {c['name']}, the lowest pay per hour "
-                   f"({_rate(c['rate'])}) among drivers within 25% of the best value.")
-    steps.append(_step("Decision", dec))
-    return steps, verdict
-
-
 STEPS = {
     "nearest": _steps_nearest,
-    "greedy_eff": lambda *a: _steps_value_only(*a, algo="greedy_eff"),
-    "hungarian": lambda *a: _steps_value_only(*a, algo="hungarian"),
+    "greedy_eff": _steps_greedy_eff,
     "greedy": _steps_greedy,
     "reassign": _steps_reassign,
     "laf": _steps_laf,
@@ -1093,7 +1016,6 @@ STEPS = {
     "ours": _steps_ours,
     "ours_hungarian": _steps_ours_hungarian,
     "nash_hours": _steps_nash,
-    "maxmin_rate": _steps_maxmin,
 }
 
 
@@ -1122,10 +1044,9 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
     rhs = float(np.sum(np.log(o)) - np.sum(np.log(h)))
     nrows = {r["driver_id"]: r for r in results["nash_hours"]["rows"]}
 
-    # max-min without the budget: lowest pay per hour among positive values
-    pos = [c for c in f.cand if c["value"] > 0]
-    no_budget = min(pos, key=lambda c: c["rate"]) if pos else None
-    mm_choice = f.by_id[results["maxmin_rate"]["choice"]]
+    # the rules that solve each batch as one optimal matching (from the registry)
+    matchers = [R.get_spec(a).name.split(" (")[0] for a in ALGO_ORDER
+                if R.get_spec(a).matching.startswith("optimal")]
 
     V_shape = results["ours"]["policy"].V.shape
     td_alpha, td_gamma = w.cfg.rl.alpha, w.cfg.rl.gamma
@@ -1216,16 +1137,19 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
                   f"gamma^k x V(after), gamma = {td_gamma:g}. See the TD demo."),
          "formula": ("score = r + gamma^k * V(s') - V(s),   r = u - penalties\n"
                      "V(s) <- V(s) + alpha * (r + gamma^k * V(s') - V(s))")},
-        {"id": "matching", "title": "Greedy vs Hungarian matching",
+        {"id": "matching", "title": "Greedy vs optimal (Hungarian) matching",
          "text": (f"Greedy takes the single best pair first, then the best of what is left. "
-                  f"The Hungarian method finds the best total for the whole batch. Two "
-                  f"requests and two drivers: {ex['requests'][0]} is worth "
-                  f"{_rs(ex['values'][0][0])} with {ex['drivers'][0]} and "
-                  f"{_rs(ex['values'][0][1])} with {ex['drivers'][1]}, {ex['requests'][1]} "
-                  f"{_rs(ex['values'][1][0])} and {_rs(ex['values'][1][1])}. Greedy takes "
-                  f"{_pairs_text(ex, 'greedy_eff')}, total {_rs(ex['greedy_eff']['total'])}; "
-                  f"the Hungarian method takes {_pairs_text(ex, 'hungarian')}, total "
-                  f"{_rs(ex['hungarian']['total'])}. With one request the two always agree."),
+                  f"An optimal matching, found with the Hungarian (Kuhn-Munkres) method, "
+                  f"gives the best total for the whole batch. Two requests and two drivers: "
+                  f"{ex['requests'][0]} is worth {_rs(ex['values'][0][0])} with "
+                  f"{ex['drivers'][0]} and {_rs(ex['values'][0][1])} with {ex['drivers'][1]}, "
+                  f"{ex['requests'][1]} {_rs(ex['values'][1][0])} and "
+                  f"{_rs(ex['values'][1][1])}. Greedy takes {_pairs_text(ex, 'greedy_eff')}, "
+                  f"total {_rs(ex['greedy_eff']['total'])}; the optimal matching takes "
+                  f"{_pairs_text(ex, 'optimal')}, total {_rs(ex['optimal']['total'])}. With "
+                  f"one request the two always agree. {_list(matchers)} solve each batch "
+                  f"with an optimal matching (REASSIGN then moves some trips to lower "
+                  f"earners); the other rules pick pairs greedily or request by request."),
          "formula": "max sum_ij u_ij * x_ij   with every request and every driver used at "
                     "most once"},
         {"id": "nash", "title": "Nash welfare",
@@ -1244,16 +1168,6 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
                   f"{_num(nrows[sur['id']]['score'])})."),
          "formula": ("W = sum_j h_j * log(o_j / h_j + kappa);   gain = h_j * log(1 + u / (o_j "
                      "+ kappa * h_j)) ~ u / (o_j / h_j + kappa)")},
-        {"id": "maxmin", "title": "Max-min fairness",
-         "text": (f"Max-min (Rawlsian) fairness helps the worst-off first: give the trip to "
-                  f"the driver with the lowest pay per hour. Taken alone it can be very "
-                  f"wasteful: here it would send "
-                  f"{no_budget['name'] if no_budget else 'nobody'}"
-                  + (f" ({_rate(no_budget['rate'])}) on a trip worth {_rs(no_budget['value'])}"
-                     if no_budget else "")
-                  + f". FairFare's max-min rule only considers drivers within 25% of the best "
-                  f"value, and here that budget leaves {mm_choice['name']}."),
-         "formula": "choose argmin_j o_j / max(h_j, 1 h)   among j with u_j >= 0.75 * max u"},
         {"id": "leakage", "title": "Why the dispatcher must not see test-week traffic",
          "text": (f"A dispatcher has to decide with what it could know at the time. FairFare "
                   f"keeps two sets of travel tables per city: the world's, from all trips "

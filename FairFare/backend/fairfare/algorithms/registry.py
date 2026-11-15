@@ -37,6 +37,8 @@ class AlgoSpec:
     model: str | None = None    # value table the policy loads (brp / kang / ours)
     factory: object = None      # factory(cfg, scenario, models_dir, allow_untrained)
     order: int = 0
+    fair_means: str = ""        # what the rule calls fair, in a few words
+    matching: str = ""          # how it pairs requests and drivers inside a batch
 
 
 _SPECS: dict[str, AlgoSpec] = {}
@@ -49,7 +51,8 @@ def register(algo_id: str, factory, **spec) -> AlgoSpec:
         cur = AlgoSpec(id=algo_id, name=spec.get("name", algo_id),
                        family=spec.get("family", "new"), short=spec.get("short", ""),
                        order=spec.get("order", 100 + len(_SPECS)))
-    for key in ("name", "family", "short", "gaps", "model", "order"):
+    for key in ("name", "family", "short", "gaps", "model", "order", "fair_means",
+                "matching"):
         if key in spec:
             setattr(cur, key, list(spec[key]) if key == "gaps" else spec[key])
     cur.factory = factory
@@ -57,42 +60,49 @@ def register(algo_id: str, factory, **spec) -> AlgoSpec:
     return cur
 
 
-def _declare(algo_id, name, family, short, gaps=(), model=None):
+def _declare(algo_id, name, family, short, fair_means, matching, gaps=(), model=None):
     _SPECS[algo_id] = AlgoSpec(id=algo_id, name=name, family=family, short=short,
-                               gaps=list(gaps), model=model, order=len(_SPECS))
+                               gaps=list(gaps), model=model, order=len(_SPECS),
+                               fair_means=fair_means, matching=matching)
 
+
+TOTALS = "equal weekly totals"
+PER_HOUR = "equal value per hour (within and between groups) and equal busy share"
+GREEDY = "greedy, best pair first"
+OPTIMAL = "optimal matching per batch"
 
 _declare("nearest", "Nearest driver", "apps",
-         "Sends the closest free driver. How most ride apps started.")
+         "Sends the closest free driver. How most ride apps started.",
+         "nothing (distance only)", "request by request")
 _declare("greedy_eff", "Greedy, value only", "apps",
-         "Takes the pairings worth the most right now, one by one. No fairness at all.")
-_declare("hungarian", "Batch optimal matching", "apps",
-         "Solves the best total matching for each batch of requests (Hungarian method).")
+         "Takes the pairings worth the most right now, one by one. No fairness at all.",
+         "nothing (value only)", GREEDY)
 _declare("greedy", "Greedy with the paper's fairness", "paper",
-         "Value minus a penalty for making weekly totals unequal (the paper's Greedy baseline).")
+         "Value minus a penalty for making weekly totals unequal (the paper's Greedy baseline).",
+         TOTALS, GREEDY)
 _declare("reassign", "REASSIGN (Lesmana et al. 2019)", "paper",
-         "Best matching first, then moves trips to poorer drivers within a 15% value budget.")
+         "Best matching first, then moves trips to poorer drivers within a 15% value budget.",
+         TOTALS, "optimal matching, then bounded moves")
 _declare("laf", "LAF (Shi et al. 2021)", "paper",
-         "Adds a fairness penalty to every pairing, then solves the matching optimally.")
+         "Adds a fairness penalty to every pairing, then solves the matching optimally.",
+         TOTALS, "optimal matching on re-weighted pairs")
 _declare("brp", "Balance Ride-Pooling (Raman et al. 2021)", "paper",
          "Learned value table with fairness on weekly totals, but no view of future demand.",
-         model="brp")
+         TOTALS, GREEDY, model="brp")
 _declare("kang", "Old rule: Kang et al. 2024 (equal weekly totals)", "paper",
          "Learned values plus forecast demand; fair means equal weekly totals.",
-         model="kang")
+         TOTALS, GREEDY, model="kang")
 _declare("ours", "FairFare (hours-aware fairness)", "yours",
          "Fair means equal value per hour (trip worth minus the empty drive), within and "
          "between groups, plus a fair share of work; trip worth knows traffic.",
-         gaps=("1a", "1b", "2"), model="ours")
+         PER_HOUR, GREEDY, gaps=("1a", "1b", "2"), model="ours")
 _declare("ours_hungarian", "FairFare + optimal matching", "new",
          "FairFare's scores, solved as one optimal matching per batch.",
-         gaps=("1a", "1b", "2"), model="ours")
+         PER_HOUR, OPTIMAL, gaps=("1a", "1b", "2"), model="ours")
 _declare("nash_hours", "Hours-weighted Nash welfare", "new",
          "Maximises the hours-weighted sum of log value per hour: drivers with the "
-         "least value per hour gain the most.", gaps=("1b",))
-_declare("maxmin_rate", "Max-min value per hour", "new",
-         "Among near-best drivers (within 25% of the best value) picks the lowest "
-         "value per hour.", gaps=("1b",))
+         "least value per hour gain the most.",
+         "hours-weighted Nash welfare on value per hour", OPTIMAL, gaps=("1b",))
 
 
 # --------------------------------------------------------------------------
@@ -187,7 +197,8 @@ def list_algorithms(models_dir=None) -> list[dict]:
                            and (Path(models_dir) / f"{s.model}.npz").exists())
         out.append({"id": s.id, "name": s.name, "family": s.family, "short": s.short,
                     "gaps": list(s.gaps), "model": s.model, "trained": trained,
-                    "available": s.factory is not None})
+                    "available": s.factory is not None, "fair_means": s.fair_means,
+                    "matching": s.matching})
     return out
 
 

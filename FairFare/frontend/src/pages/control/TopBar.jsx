@@ -1,8 +1,7 @@
-import { useId } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { Wordmark } from '../../components/Wordmark';
 import { DemoPill } from '../../components/DemoPill';
-import { splitClock, FAMILIES } from '../../lib/format';
+import { splitClock, FAMILIES, fmtLocalClock, sessionDataDay } from '../../lib/format';
 import { FAMILY_ORDER } from '../../api/contract';
 
 export const SPEEDS = [1, 5, 10, 30, 60];
@@ -27,36 +26,16 @@ function DarkSelect({ label, title, value, onChange, children, disabled, classNa
   );
 }
 
-export const DEMO_FOCUS_TIP = 'Rides you book in the Rider tab go first to the demo drivers and drivers open in a Driver tab';
-export const GUARANTEE_TIP = "When the rule would let a ride wait, it goes to the rule's best-ranked free driver in reach; "
-  + "with nobody in reach, a Rider-tab ride's pickup radius grows each minute";
-
-/** An on/off session setting with its one-line explanation (shown on hover and focus). */
-function Switch({ label, tip, on, disabled, onChange }) {
-  const tipId = useId();
-  return (
-    <span className="group relative inline-flex">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-label={label}
-        aria-describedby={tipId}
-        disabled={disabled}
-        onClick={() => onChange(!on)}
-        className="flex h-10 items-center gap-2.5 rounded-xl bg-white/[0.06] px-3 ring-1 ring-white/[0.08] transition hover:bg-white/[0.09] disabled:opacity-60"
-      >
-        <span className="whitespace-nowrap text-[12.5px] font-semibold text-white/80">{label}</span>
-        <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-white/15'}`}>
-          <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[left] duration-200 ${on ? 'left-[18px]' : 'left-0.5'}`} />
-        </span>
-      </button>
-      <span id={tipId} role="tooltip"
-        className="pointer-events-none absolute right-0 top-full z-30 mt-2 hidden whitespace-nowrap rounded-lg bg-ink-4 px-3 py-2 text-[12px] font-medium text-white/85 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.7)] ring-1 ring-white/10 group-hover:block group-focus-within:block">
-        {tip}
-      </span>
-    </span>
-  );
+/** What the big clock is: simulated time that began at the city's local time, on a day of trip data. */
+export function clockTitle(session) {
+  if (!session) return undefined;
+  const speed = Number.isFinite(session.speed) ? `${session.speed}× real time` : 'faster than real time';
+  const day = sessionDataDay(session);
+  if (session.local_start) {
+    return `Simulated clock, ${speed}. It started at ${session.city_name}'s local time (${fmtLocalClock(session.local_start)}) `
+      + `and replays the trips of ${day}, with the days before it already played.`;
+  }
+  return `Simulated clock, ${speed}. It replays the trips of ${day}.`;
 }
 
 function withValue(options, v) {
@@ -86,9 +65,12 @@ export function TopBar({ session, algorithms, connection, onControl, busy }) {
       </div>
 
       <div className="flex items-center gap-3">
-        <div className="flex items-baseline gap-2 rounded-2xl bg-white/[0.04] px-4 py-1.5 ring-1 ring-white/[0.06]">
-          <span className="text-[13px] font-semibold uppercase tracking-wider text-white/50">{day}</span>
-          <span className="text-[30px] font-bold leading-none tracking-tight tabular" aria-label="Simulated clock">{time}</span>
+        <div data-testid="sim-clock" title={clockTitle(session)} className="flex flex-col justify-center rounded-2xl bg-white/[0.04] px-4 py-1.5 ring-1 ring-white/[0.06]">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[13px] font-semibold uppercase tracking-wider text-white/50">{day}</span>
+            <span className="text-[30px] font-bold leading-none tracking-tight tabular" aria-label="Simulated clock">{time}</span>
+          </div>
+          {session && <span className="mt-1 whitespace-nowrap text-[10.5px] font-medium leading-none text-white/40">Replaying {sessionDataDay(session)}</span>}
         </div>
         <button
           type="button"
@@ -130,8 +112,6 @@ export function TopBar({ session, algorithms, connection, onControl, busy }) {
           value={String(session?.surge ?? 1)} disabled={!session} onChange={(v) => onControl('surge', Number(v))}>
           {withValue(SURGE, session?.surge).map(([v, l]) => <option key={v} value={String(v)}>{l}</option>)}
         </DarkSelect>
-        <Switch label="Demo focus" tip={DEMO_FOCUS_TIP} on={Boolean(session?.spotlight)} disabled={!session || busy} onChange={(v) => onControl('spotlight', v)} />
-        <Switch label="Never leave a rider waiting" tip={GUARANTEE_TIP} on={Boolean(session?.guarantee)} disabled={!session || busy} onChange={(v) => onControl('guarantee', v)} />
       </div>
     </header>
   );

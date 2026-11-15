@@ -14,14 +14,14 @@ from fairfare.sim import adapter as A
 SESSION_KEYS = {"city", "city_name", "algorithm", "algorithm_name", "speed", "running",
                 "loading", "t", "clock", "sim_iso", "currency", "traffic", "surge",
                 "persona_ids", "demo_start_t", "n_drivers", "dispatch_interval_s",
-                "offer_timeout_s", "spotlight", "suggested_pickup", "guarantee",
-                "focus_ids", "driver_share"}
+                "offer_timeout_s", "suggested_pickup", "driver_share", "timezone",
+                "local_start", "data_window"}
 QUOTE_KEYS = {"fare", "currency", "distance_km", "duration_min", "pickup_eta_min",
               "traffic_factor", "pickup", "dropoff", "pickup_zone", "dropoff_zone",
               "dropoff_outside_km", "driver_pay", "driver_share"}
 RIDE_KEYS = {"id", "status", "manual", "rider_name", "pickup", "dropoff", "requested_at",
              "assigned_at", "picked_at", "dropped_at", "fare", "currency", "distance_km",
-             "duration_min", "eta_min", "driver", "decision_id", "route", "searching_among",
+             "duration_min", "eta_min", "driver", "decision_id", "route",
              "dropoff_outside_km"}
 CARD_KEYS = {"id", "name", "car", "colour", "plate", "rating", "lat", "lon", "bearing",
              "group"}
@@ -38,7 +38,7 @@ OFFER_KEYS = {"id", "ride_id", "driver_id", "decision_id", "pickup", "dropoff",
               "driver_share", "dispatch_value"}
 DECISION_KEYS = {"id", "t", "clock", "ride_id", "algorithm", "algorithm_name",
                  "chosen_driver_id", "chosen_name", "candidates", "counterfactual",
-                 "explanation", "spotlight"}
+                 "explanation"}
 COUNTER_KEYS = {"algorithm", "algorithm_name", "chosen_driver_id", "chosen_name",
                 "candidates"}
 CANDIDATE_KEYS = {"driver_id", "name", "group", "pickup_km", "pickup_min", "value",
@@ -609,8 +609,8 @@ def test_pickup_distances_use_where_drivers_were_at_dispatch(make, rt, monkeypat
                                                    abs=0.006)
 
 
-@pytest.mark.parametrize("algo", ["nearest", "maxmin_rate", "nash_hours", "hungarian",
-                                  "ours_hungarian", "laf", "reassign", "brp"])
+@pytest.mark.parametrize("algo", ["nearest", "nash_hours", "ours_hungarian", "laf",
+                                  "reassign", "brp"])
 def test_every_rule_runs_live_with_plain_explanations(make, algo):
     eng = make(algo)
     eng.set_surge(2.0)
@@ -625,6 +625,26 @@ def test_every_rule_runs_live_with_plain_explanations(make, algo):
         if algo == "nearest" and "only free driver" not in text:
             assert "closer to the pickup" in text or "km from the pickup" in text
     _clean_json(eng.tick(include_metrics=True))
+
+
+def test_explanations_tell_drivers_with_the_same_first_name_apart(make):
+    eng = make("ours")
+    a, b = 0, 1
+    eng.names[a], eng.names[b] = "Omar B.", "Omar G."
+    rows = [{"driver_id": a, "score": 4.0, "value": 5.0, "pay_penalty": 1.0,
+             "access_penalty": 0.0, "future": 0.0},
+            {"driver_id": b, "score": 2.0, "value": 5.0, "pay_penalty": 3.0,
+             "access_penalty": 0.0, "future": 0.0}]
+    state, hours = eng._fleet_state(), eng.online_seconds() / 3600.0
+
+    def text():
+        return eng._explanation("ours", rows, a, int(eng.node[a]), state, hours, eng.node.copy())
+
+    assert "giving it to Omar G. would widen the pay gap more" in text()
+    rows[0].update(pay_penalty=-1.0, score=6.0)            # now the chosen one evens it out
+    assert "giving it to Omar B. evens out value per hour the most" in text()
+    eng.names[b] = "Ivan P."                               # different first names stay short
+    assert "giving it to Omar evens out value per hour the most" in text()
 
 
 def test_counterfactual_is_null_without_a_shadow_model(rt, tmp_path, tiny_bundle_path):
@@ -738,7 +758,7 @@ def test_week_end_stops_the_clock(make, rt):
 
 
 # ---------------------------------------------------------------- stories
-@pytest.mark.parametrize("name", ["friday-6pm", "rush-hour", "mohan-waiting"])
+@pytest.mark.parametrize("name", ["ramesh-or-suresh", "rush-hour", "mohan-waiting"])
 def test_stories_return_two_decisions(make, rt, name):
     eng = make("ours")
     story = _clean_json(eng.story(name))
@@ -754,13 +774,15 @@ def test_stories_return_two_decisions(make, rt, name):
     assert set(story["rider"]) == {"pickup", "dropoff"}
     assert len(story["center"]) == 2 and story["title"] and story["text"].endswith(".")
     names = [x["name"] for x in story["drivers"]]
-    if name == "friday-6pm":
+    if name == "ramesh-or-suresh":
         assert any(n.startswith("Ramesh") for n in names)
         assert any(n.startswith("Suresh") for n in names)
         assert "Ramesh" in story["text"] and "Suresh" in story["text"]
     if name == "mohan-waiting":
         assert any(n.startswith("Mohan") for n in names) and "Mohan" in story["text"]
-        assert "minute" in story["text"]
+        # at the very start his shift has just begun: no "waiting 0 minutes"
+        assert "has just started a shift" in story["text"]
+        assert "waiting 0 minutes" not in story["text"]
     if name == "rush-hour":
         s = eng.session()
         assert s["traffic"] == 1.6 and s["surge"] == 1.5
@@ -772,6 +794,16 @@ def test_stories_return_two_decisions(make, rt, name):
         eng.story("no-such-story")
 
 
+def test_mohan_story_says_how_long_he_has_waited(make, rt):
+    eng = make("ours")
+    eng.set_surge(0.0)                        # no background rides: Mohan stays idle
+    mohan = rt.persona_ids[2]
+    eng.step(20 * 60.0)
+    assert eng.persona(mohan)["status"] == "idle"
+    story = eng.story("mohan-waiting")
+    assert "Mohan has been waiting 20 minutes for a ride in" in story["text"]
+
+
 def test_story_without_models_says_so(rt, tmp_path, tiny_bundle_path):
     import shutil
 
@@ -780,16 +812,17 @@ def test_story_without_models_says_so(rt, tmp_path, tiny_bundle_path):
     shutil.copy(rt.models_dir / "omegas.json", tmp_path / "omegas.json")
     rt2 = A.load_runtime("tiny", bundle_path=tiny_bundle_path, models_dir=tmp_path)
     eng = LiveEngine(rt2, "greedy", clock=FakeClock())
-    story = eng.story("friday-6pm")
+    story = eng.story("ramesh-or-suresh")
     assert set(story["decisions"]) == {"kang", "ours"}
     assert "not trained" in story["text"]
     assert math.isfinite(story["decisions"]["ours"]["candidates"][0]["score"])
 
 
-# ---------------------------------------------------------------- spotlight
-# Rider-tab rides go to the three demo drivers first, so the presenter can watch
-# the rule choose between Ramesh, Suresh and Mohan (and the Driver tab gets it).
-def _spotlight_setup(make, rt, algo="nearest"):
+# ---------------------------------------------------------------- one fleet, no switches
+# User test 3: no "Demo focus" and no "Never leave a rider waiting" switch. A
+# rider-tab ride competes with the whole fleet like any other ride, and the app's
+# service guarantee is always on, the same for every rule.
+def _quiet(make, rt, algo="nearest"):
     eng = make(algo)
     eng.set_surge(0.0)                       # no background rides to compete with
     ramesh = rt.persona_ids[0]
@@ -804,87 +837,35 @@ def _decision_of(eng, rid):
     return r, eng.decision(r["decision_id"])
 
 
-def test_spotlight_is_on_by_default_and_reported_in_the_session(make, rt):
+def test_there_are_no_demo_switches(make):
     eng = make()
-    s = eng.session()
-    assert s["spotlight"] is True
-    sp = s["suggested_pickup"]
+    for name in ("set_spotlight", "set_guarantee", "spotlight", "guarantee", "_focus_ids",
+                 "spotlight_fallback_s", "_focus_reach"):
+        assert not hasattr(eng, name), name
+    assert not {"spotlight", "guarantee", "focus_ids"} & set(eng.session())
+
+
+def test_session_suggests_a_known_pickup(make, rt):
+    sp = make().session()["suggested_pickup"]
     assert set(sp) == LATLON_KEYS
     assert sp["name"] in {pl["name"] for pl in rt.bundle.places}
-    eng.set_spotlight(False)
-    assert eng.session()["spotlight"] is False
 
 
-def test_spotlight_sends_a_rider_tab_ride_to_a_persona(make, rt):
-    eng, ramesh = _spotlight_setup(make, rt)
+def test_rider_rides_compete_with_the_whole_fleet(make, rt):
+    eng, ramesh = _quiet(make, rt)
     fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
     assert fleet, "the tiny city needs an idle fleet driver at the demo start"
     o = int(eng.node[fleet[0]])                       # pickup right next to a fleet driver
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    eng.step(25.0)
-    r, dec = _decision_of(eng, rid)
-    assert r["status"] in ("arriving", "offered")
-    assert dec["chosen_driver_id"] in rt.persona_ids and dec["spotlight"] is True
-    assert {c["driver_id"] for c in dec["candidates"]} <= set(rt.persona_ids)
-
-
-def test_without_spotlight_the_whole_fleet_competes(make, rt):
-    eng, ramesh = _spotlight_setup(make, rt)
-    eng.set_spotlight(False)
-    fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
-    o = int(eng.node[fleet[0]])
     rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
     nodes = eng.node.copy()
     idle = [v for v in range(eng.n) if eng.status[v] == 1]
     eng.step(25.0)
     r, dec = _decision_of(eng, rid)
-    assert dec["spotlight"] is False
     nearest_km = min(float(rt.scenario.graph.dist[nodes[v], o]) for v in idle)
     chosen = dec["chosen_driver_id"]
     assert float(rt.scenario.graph.dist[nodes[chosen], o]) == pytest.approx(nearest_km)
     assert any(c["driver_id"] not in rt.persona_ids for c in dec["candidates"])
-
-
-def _fleet_pickup(eng, rt):
-    fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
-    if not fleet:
-        _wait_idle(eng, [v for v in range(eng.n)
-                         if v not in rt.persona_ids and eng.status[v] != 0][0])
-        fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
-    return int(eng.node[fleet[0]])
-
-
-def test_spotlight_holds_a_ride_for_busy_demo_drivers_then_opens_it(make, rt, monkeypatch):
-    eng = make("nearest")
-    eng.set_surge(0.0)
-    for v in rt.persona_ids:
-        eng.set_online(v, False)
-    monkeypatch.setattr(eng, "_spotlight_reachable", lambda ride: True)  # "busy, nearby"
-    o = _fleet_pickup(eng, rt)
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    t0 = eng.t
-    eng.step(35.0)
-    assert eng.ride(rid)["status"] == "searching"          # held for the personas
-    while eng.ride(rid)["status"] == "searching":
-        assert eng.t - t0 < 1800, "the fleet never took the held ride"
-        eng.step(30.0)
-    r, dec = _decision_of(eng, rid)
-    assert eng.t - t0 >= eng.spotlight_fallback_s
-    assert dec["chosen_driver_id"] not in rt.persona_ids and dec["spotlight"] is False
-
-
-def test_spotlight_releases_a_ride_no_demo_driver_can_reach(make, rt):
-    eng = make("nearest")
-    eng.set_surge(0.0)
-    for v in rt.persona_ids:
-        eng.set_online(v, False)                           # nobody to hold it for
-    eng.step(5.0)                                          # (a busy one finishes first)
-    o = _fleet_pickup(eng, rt)
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    eng.step(35.0)
-    r, dec = _decision_of(eng, rid)
-    assert r["status"] == "arriving" and dec["spotlight"] is False
-    assert dec["chosen_driver_id"] not in rt.persona_ids
+    assert "spotlight" not in dec and "searching_among" not in r
 
 
 def test_suggested_pickup_is_reachable_by_the_most_demo_drivers(make, rt):
@@ -902,6 +883,43 @@ def test_suggested_pickup_is_reachable_by_the_most_demo_drivers(make, rt):
     assert reach(pl) == best
 
 
+def test_suggested_pickup_sits_next_to_a_driver_open_in_a_driver_tab(make, rt):
+    from fairfare.engine import geometry as geo
+
+    eng, ramesh = _quiet(make, rt)
+    fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
+    v = fleet[0]
+    before = eng.session()["suggested_pickup"]        # near the demo drivers
+    eng.set_manual(v, True)                           # someone opened /driver?id=v
+    here = eng._position(v)[:2]
+    dist = rt.scenario.graph.dist
+
+    def ok(pl):
+        z = eng.zones.zone_of(pl["lat"], pl["lon"])
+        return float(dist[int(eng.node[v]), z]) <= eng.max_pickup_km
+
+    sp = eng.session()["suggested_pickup"]
+    pl = next(p for p in rt.bundle.places if p["name"] == sp["name"])
+    assert ok(pl)
+    km = geo.distance_km((pl["lat"], pl["lon"]), here)
+    assert all(km <= geo.distance_km((q["lat"], q["lon"]), here) + 1e-9
+               for q in rt.bundle.places if ok(q))
+    eng.set_manual(v, False)                          # tab closed: back to the personas
+    assert eng.session()["suggested_pickup"] == before
+
+
+def test_an_offer_reaches_the_driver_tab_when_the_rule_picks_that_driver(make, rt):
+    eng, ramesh = _quiet(make, rt)
+    _only_online(eng, [ramesh])                       # Ramesh is the only free driver
+    eng.set_manual(ramesh, True)
+    o = int(eng.node[ramesh])
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(25.0)
+    p = eng.persona(ramesh)
+    assert p["status"] == "offered" and p["offer"]["ride_id"] == rid
+    assert eng.ride(rid)["status"] == "offered"
+
+
 def test_a_ride_must_go_somewhere(make, rt):
     from fairfare.engine.live import BadRequest
 
@@ -913,57 +931,9 @@ def test_a_ride_must_go_somewhere(make, rt):
         eng.quote(here, dict(here))
 
 
-def test_background_rides_never_use_the_spotlight(make, rt):
-    eng = make("greedy_eff")
-    eng.step(2 * 3600)
-    decs = list(eng._decisions.values())
-    assert decs and all(d["spotlight"] is False for d in decs)
-
-
-def test_spotlight_offer_reaches_the_manual_driver_tab(make, rt):
-    eng, ramesh = _spotlight_setup(make, rt)
-    for v in rt.persona_ids[1:]:
-        eng.set_online(v, False)                     # Ramesh is the only demo driver
-    eng.set_manual(ramesh, True)
-    fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
-    o = int(eng.node[fleet[0]]) if fleet else int(eng.node[ramesh])
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    eng.step(25.0)
-    p = eng.persona(ramesh)
-    assert p["status"] == "offered" and p["offer"]["ride_id"] == rid
-    assert eng.ride(rid)["status"] == "offered"
-
-
-def test_spotlight_ride_is_served_even_when_no_score_is_positive(make, rt, monkeypatch):
-    """The rule still ranks the demo drivers; a spotlight ride is never left waiting
-    just because every score is at or below zero (the research 'no action')."""
-    eng, ramesh = _spotlight_setup(make, rt, algo="ours")
-    real = R.explain
-
-    def gloomy(policy, ctx, row):                    # every pairing scores below zero
-        rows = real(policy, ctx, row)
-        for k, r in enumerate(rows):
-            r["score"] = -10.0 - k
-        return rows
-
-    monkeypatch.setattr(R, "explain", gloomy)
-    monkeypatch.setattr(type(eng.policy), "assign",
-                        lambda self, ctx, *a, **kw: np.empty((0, 2), np.int64))
-    o = int(eng.node[ramesh])
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    eng.step(25.0)
-    r, dec = _decision_of(eng, rid)
-    assert r["status"] in ("arriving", "offered")
-    assert dec["chosen_driver_id"] in rt.persona_ids and dec["spotlight"] is True
-    assert "demo focus" in dec["explanation"].lower()
-    assert "FairFare would normally let the ride wait" in dec["explanation"]   # brand capitals
-    cf = dec["counterfactual"]                     # the other rule names a demo driver too
-    assert cf is not None and cf["chosen_driver_id"] in rt.persona_ids
-
-
-def test_demo_drivers_start_the_evening_idle_at_home_and_close_together(make, rt):
+def test_demo_drivers_start_their_shift_idle_at_home_and_close_together(make, rt):
     eng = make("ours")
-    eng.step(0.0)                                       # the 18:00 slot is processed
+    eng.step(0.0)                                       # the start slot is processed
     dist = rt.scenario.graph.dist
     for v in rt.persona_ids:
         p = eng.persona(v)
@@ -999,8 +969,8 @@ def test_offer_shows_trip_value_minus_the_empty_drive(make, rt):
     assert offer["trip_value"] > 0 and offer["deadhead_cost"] >= 0
 
 
-def test_forced_spotlight_pick_prefers_a_paying_trip(make, rt, monkeypatch):
-    eng, ramesh = _spotlight_setup(make, rt, algo="ours")
+def test_forced_pick_prefers_a_paying_trip(make, rt, monkeypatch):
+    eng, ramesh = _quiet(make, rt, algo="ours")
     real = R.explain
 
     def gloomy(policy, ctx, row):
@@ -1079,7 +1049,6 @@ def _refuse_everything(monkeypatch, eng):
 def test_a_rider_ride_is_never_left_waiting_with_a_free_driver_in_reach(make, rt, monkeypatch):
     eng = make("ours")
     eng.set_surge(0.0)
-    eng.set_spotlight(False)
     _refuse_everything(monkeypatch, eng)
     eng.step(5.0)
     o = int(eng.node[_idle_driver(eng)])
@@ -1088,6 +1057,9 @@ def test_a_rider_ride_is_never_left_waiting_with_a_free_driver_in_reach(make, rt
     r, dec = _decision_of(eng, rid)
     assert r["status"] in ("arriving", "offered")
     assert "never left waiting" in dec["explanation"]
+    assert "FairFare would normally let the ride wait" in dec["explanation"]   # brand capitals
+    cf = dec["counterfactual"]                 # the old rule follows the same service rule
+    assert cf is not None and cf["chosen_driver_id"] is not None
 
 
 def test_a_background_ride_is_served_after_two_minutes(make, rt, monkeypatch):
@@ -1103,24 +1075,9 @@ def test_a_background_ride_is_served_after_two_minutes(make, rt, monkeypatch):
         assert "minutes of waiting" in d["explanation"]
 
 
-def test_the_guarantee_can_be_switched_off(make, rt, monkeypatch):
-    eng = make("ours")
-    eng.set_surge(0.0)
-    eng.set_spotlight(False)
-    eng.set_guarantee(False)
-    assert eng.session()["guarantee"] is False
-    _refuse_everything(monkeypatch, eng)
-    eng.step(5.0)
-    o = int(eng.node[_idle_driver(eng)])
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    eng.step(300.0)
-    assert eng.ride(rid)["status"] == "searching"
-
-
 def test_pickup_radius_grows_for_a_rider_ride_nobody_can_reach(make, rt):
     eng = make("nearest")
     eng.set_surge(0.0)
-    eng.set_spotlight(False)
     v = _idle_driver(eng)
     o = int(eng.node[v])
     eng.max_pickup_km = 0.6 * float(rt.scenario.graph.intra[o])    # even the same zone is too far
@@ -1129,35 +1086,6 @@ def test_pickup_radius_grows_for_a_rider_ride_nobody_can_reach(make, rt):
     assert eng.ride(rid)["status"] == "searching"
     eng.step(150.0)                                  # +50% a minute, up to 2x
     assert eng.ride(rid)["status"] in ("arriving", "offered", "on_trip")
-
-
-# ---------------------------------------------------------------- demo focus
-def test_demo_focus_includes_any_driver_open_in_a_driver_tab(make, rt):
-    eng, ramesh = _spotlight_setup(make, rt)
-    for p in rt.persona_ids:
-        eng.set_online(p, False)
-    fleet = [v for v in range(eng.n) if v not in rt.persona_ids and eng.status[v] == 1]
-    v = fleet[0]
-    eng.set_manual(v, True)                           # someone opened /driver?id=v
-    assert v in eng.session()["focus_ids"]
-    o = int(eng.node[v])
-    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    ride = eng.ride(rid)
-    assert eng.names[v] in ride["searching_among"]
-    eng.step(25.0)
-    p = eng.persona(v)
-    assert p["status"] == "offered" and p["offer"]["ride_id"] == rid
-
-
-def test_searching_ride_says_who_it_is_offered_to(make, rt):
-    eng, ramesh = _spotlight_setup(make, rt)
-    o = int(eng.node[ramesh])
-    ride = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))
-    names = ride["searching_among"]
-    assert names and all(isinstance(x, str) for x in names)
-    eng.set_spotlight(False)
-    ride2 = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))
-    assert ride2["searching_among"] is None                   # everyone competes
 
 
 # ---------------------------------------------------------------- every driver

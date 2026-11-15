@@ -21,7 +21,7 @@ import re
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -43,8 +43,7 @@ LOG = logging.getLogger("fairfare.api")
 # (1 trip in 54 h), and in synthetic Bengaluru evening jams keep part-timers behind
 # until late in the week (0.71 at the demo hour), so both are better second acts.
 DEFAULT_PREFERENCE = ("nyc", "chicago", "bengaluru")
-CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge", "spotlight",
-                   "guarantee")
+CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 NO_CITY = ("No city bundle is built yet; build one with "
            "`python -m fairfare.cities build nyc` and restart the server.")
@@ -189,11 +188,16 @@ class Client:
 # --------------------------------------------------------------------------
 # application state
 # --------------------------------------------------------------------------
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class AppState:
     def __init__(self, cities, results_dir, start_engine, default_city, tick_hz,
-                 frontend_dist, geocoder=None):
+                 frontend_dist, geocoder=None, now=None):
         from ..geocode import Geocoder
 
+        self.now = now if now is not None else _utc_now   # the real clock (tests pin it)
         self.geocoder = geocoder if geocoder is not None else Geocoder()
         self._search: dict = {}
         cities = discover_cities() if cities is None else cities
@@ -312,13 +316,16 @@ class AppState:
 
     # -- sessions -------------------------------------------------------
     def runtime(self, cid: str):
-        rt = self.runtimes.get(cid)
-        if rt is None:
-            from ..sim.adapter import load_runtime
-            c = self.cities[cid]
-            rt = load_runtime(cid, personas=True, bundle_path=c["bundle_path"],
-                              models_dir=c["models_dir"])
-            self.runtimes[cid] = rt
+        """A fresh live runtime: the city's data mapped to its local time right now.
+
+        Every session start (and restart) maps the current time again; the latest
+        runtime per city is kept (``self.runtimes``).
+        """
+        from ..sim.adapter import load_live_runtime
+        c = self.cities[cid]
+        rt = load_live_runtime(cid, now=self.now(), bundle_path=c["bundle_path"],
+                               models_dir=c["models_dir"])
+        self.runtimes[cid] = rt
         return rt
 
     def _make_engine(self, cid: str, algorithm: str, speed: float) -> LiveEngine:
@@ -386,8 +393,8 @@ class AppState:
         return self.engine
 
     def placeholder_session(self) -> dict | None:
-        """Session while the first engine is still warming up."""
-        from ..sim.adapter import DEMO_DAY, DEMO_HOUR
+        """Session while the engine is still warming up: already the local time."""
+        from ..sim.adapter import live_window
 
         tgt = self.target or {}
         cid = tgt.get("city") or self.default_city
@@ -396,22 +403,23 @@ class AppState:
         m = self.meta(cid)
         algo = tgt.get("algorithm") or self.default_algorithm(cid)
         base = int((m.get("fleet") or {}).get("n_drivers") or 0)
-        t = (DEMO_DAY * 24 + DEMO_HOUR) * 3600
-        when = datetime.fromisoformat(str(m["test_week"][0])) + timedelta(seconds=t)
+        win = live_window(m, self.now())
+        t = round(win.start_t, 1)
+        when = datetime.fromisoformat(win.start) + timedelta(seconds=win.start_t)
         return {"city": cid, "city_name": m.get("name", cid), "algorithm": algo,
                 "algorithm_name": registry.algorithm_name(algo),
                 "speed": float(tgt.get("speed") or 10.0), "running": False,
-                "loading": bool(self.loading), "t": float(t),
+                "loading": bool(self.loading), "t": t,
                 "clock": f"{WEEKDAYS[when.weekday()]} {when.hour:02d}:{when.minute:02d}",
                 "sim_iso": when.isoformat(timespec="seconds"),
                 "currency": m.get("currency", "$"), "traffic": 1.0, "surge": 1.0,
                 "persona_ids": [base, base + 1, base + 2], "demo_start_t": t,
                 "n_drivers": base + 3, "dispatch_interval_s": LiveEngine.dispatch_interval_s,
-                "offer_timeout_s": LiveEngine.offer_timeout_s,
-                "spotlight": True, "suggested_pickup": None, "guarantee": True,
-                "focus_ids": [base, base + 1, base + 2],
+                "offer_timeout_s": LiveEngine.offer_timeout_s, "suggested_pickup": None,
                 "driver_share": float((m.get("tariff") or {}).get(
-                    "driver_share", LiveEngine.default_driver_share))}
+                    "driver_share", LiveEngine.default_driver_share)),
+                "timezone": win.timezone, "local_start": win.local,
+                "data_window": [win.start, win.end]}
 
     def session_payload(self) -> dict | None:
         if self.engine is None:
@@ -544,13 +552,15 @@ class AppState:
 # --------------------------------------------------------------------------
 def create_app(cities=None, results_dir=None, start_engine: bool = True,
                default_city: str | None = None, tick_hz: float = 5.0,
-               frontend_dist=None, geocoder=None) -> FastAPI:
+               frontend_dist=None, geocoder=None, now=None) -> FastAPI:
     """The FairFare server. `cities` maps id -> {"bundle_path", "models_dir"};
     by default every built bundle in ``data/bundles`` is served. `geocoder`
-    (a ``fairfare.geocode.Geocoder``) answers place search; tests pass a fake."""
+    (a ``fairfare.geocode.Geocoder``) answers place search; tests pass a fake.
+    `now()` is the wall clock live sessions start from (an aware datetime; the
+    real clock by default): each session starts at its city's local time."""
     quiet_research_logs()
     state = AppState(cities, results_dir, start_engine, default_city, tick_hz, frontend_dist,
-                     geocoder=geocoder)
+                     geocoder=geocoder, now=now)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -683,10 +693,6 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
             eng.set_traffic(value)
         elif action == "surge":
             eng.set_surge(value)
-        elif action == "spotlight":
-            eng.set_spotlight(value)
-        elif action == "guarantee":
-            eng.set_guarantee(value)
         else:
             raise HTTPException(400, f"Unknown action '{action}'; use one of "
                                      f"{', '.join(CONTROL_ACTIONS)}.")

@@ -90,7 +90,7 @@ function TripLine({ from, to }) {
   );
 }
 
-export function HomeSheet({ clock, pickup, suggestions, demoLine, onWhereTo, onPick, onEditPickup }) {
+export function HomeSheet({ clock, pickup, suggestions, nearby, onWhereTo, onPick, onEditPickup }) {
   return (
     <div className="animate-fade-in">
       <div className="mb-3 text-[14px] font-medium text-neutral-500">{greeting(clock)}, Asha</div>
@@ -131,13 +131,13 @@ export function HomeSheet({ clock, pickup, suggestions, demoLine, onWhereTo, onP
         Pickup at <span className="font-semibold text-neutral-900">{pickup?.name ?? '…'}</span>
         <span className="ml-auto font-semibold text-neutral-900 underline decoration-neutral-300 underline-offset-2">Change</span>
       </button>
-      {demoLine && (
+      {nearby && (
         <div className="mt-2 flex items-start gap-2 text-[12.5px] leading-snug text-neutral-500">
           <span className="relative mt-[5px] flex h-2 w-2 shrink-0">
             <span className="absolute inset-0 animate-ping rounded-full bg-accent/50" />
             <span className="relative h-2 w-2 rounded-full bg-accent" />
           </span>
-          <span className="min-w-0 tabular">{demoLine}</span>
+          <span className="min-w-0 tabular" data-testid="nearby-line">{nearby}</span>
         </div>
       )}
     </div>

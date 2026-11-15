@@ -1,9 +1,10 @@
 // Visual check of every screen against a running FairFare server, in real time.
 //
 // Maps need WebGL, so headless Chrome runs with SwiftShader. Phones are captured
-// with mobile emulation (390 x 844). The script also books one Rider-tab ride at
-// the suggested pickup while three Driver tabs are open, so one of them shows the
-// incoming offer card.
+// with mobile emulation (390 x 844). The script also books Rider-tab rides at the
+// suggested pickup while three Driver tabs are open. Every ride competes with the
+// whole fleet, so it books again (up to six times) until one reaches a Driver tab
+// and shows the incoming offer card; a ride that went elsewhere shows the toast.
 //
 //   node scripts/screenshots.mjs http://127.0.0.1:8765 docs/screenshots
 import { spawn } from 'node:child_process';
@@ -50,6 +51,9 @@ async function tab(path, { width = 1440, height = 900, mobile = false } = {}) {
   return {
     errors,
     async shot(name) {
+      // a background tab is not repainted: bring it to the front and let it paint first
+      await send('Page.bringToFront');
+      await sleep(1500);
       const r = await send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.result.data, 'base64'));
       console.log(`wrote ${name}.png${errors.length ? `  (page errors: ${errors.join(' | ')})` : ''}`);
@@ -78,22 +82,34 @@ try {
   for (const pid of s.persona_ids) drivers.push(await tab(`/driver?id=${pid}`, { width: 390, height: 844, mobile: true }));
   await sleep(9000);
   await home.shot('01_home');
+  await home.text("document.querySelector('[aria-label=\"Dispatch rule\"]').closest('section').scrollIntoView({ block: 'start' })");
+  await sleep(800);
+  await home.shot('01b_home_rules');
   await rider.shot('02_rider_home');
   await drivers[0].shot('03_driver_idle');
   await control.shot('04_control');
 
   const geo = await api('GET', `/api/city/${s.city}/geo`);
-  s = await api('GET', '/api/session');
-  const pickup = s.suggested_pickup;
-  const drop = geo.places.find((p) => p.name !== pickup.name && ['shopping', 'landmark', 'station'].includes(p.kind));
-  const ride = await api('POST', '/api/rides', { pickup, dropoff: { lat: drop.lat, lon: drop.lon, name: drop.name }, rider_name: 'Asha' });
-  console.log(`booked ride #${ride.id}: ${pickup.name} -> ${drop.name}`);
   let offered = -1;
-  for (let i = 0; i < 40 && offered < 0; i += 1) {
-    await sleep(500);
-    for (const [k, pid] of s.persona_ids.entries()) {
-      const p = await api('GET', `/api/drivers/${pid}`);
-      if (p.offer && p.offer.ride_id === ride.id) offered = k;
+  for (let attempt = 0; attempt < 6 && offered < 0; attempt += 1) {
+    s = await api('GET', '/api/session');
+    const pickup = s.suggested_pickup;
+    const drops = geo.places.filter((p) => p.name !== pickup.name && ['shopping', 'landmark', 'station'].includes(p.kind));
+    const drop = drops[attempt % drops.length];
+    const ride = await api('POST', '/api/rides', { pickup, dropoff: { lat: drop.lat, lon: drop.lon, name: drop.name }, rider_name: 'Asha' });
+    console.log(`booked ride #${ride.id}: ${pickup.name} -> ${drop.name}`);
+    for (let i = 0; i < 20 && offered < 0; i += 1) {
+      await sleep(500);
+      for (const [k, pid] of s.persona_ids.entries()) {
+        const p = await api('GET', `/api/drivers/${pid}`);
+        if (p.offer && p.offer.ride_id === ride.id) offered = k;
+      }
+      const r = await api('GET', `/api/rides/${ride.id}`);
+      if (offered < 0 && r.status !== 'searching') {
+        console.log(`ride #${ride.id} went to ${r.driver?.name ?? 'another driver'}`);
+        await sleep(1500);
+        break;
+      }
     }
   }
   await sleep(1200);
@@ -103,7 +119,7 @@ try {
     const other = drivers.find((_, k) => k !== offered);
     await other.shot('06_driver_went_elsewhere');
   } else {
-    console.log('no offer reached a Driver tab within 20 s');
+    console.log('no offer reached a Driver tab in six rides');
   }
   await rider.shot('07_rider_searching');
 

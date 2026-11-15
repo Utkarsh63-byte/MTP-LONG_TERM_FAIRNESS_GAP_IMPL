@@ -39,13 +39,6 @@ const TEXT = {
     weaknesses: ['No fairness at all', 'Greedy order can waste good pairings'],
     paper: 'Used in practice (the efficiency baseline)',
   },
-  hungarian: {
-    how: 'Collect the requests of one 30-second batch and solve the matching with the highest total utility using the Hungarian method. With one request it picks the same driver as greedy.',
-    formula: 'max  Σ U_ij  over one-to-one matchings of the batch',
-    strengths: ['Best total value per batch'],
-    weaknesses: ['No fairness', 'One decision is harder to explain on its own'],
-    paper: 'Kuhn 1955; used by many platforms',
-  },
   greedy: {
     how: "The paper's Greedy baseline: the utility minus a penalty for how much the assignment would increase the spread (variance) of weekly earnings totals.",
     formula: 'score = U − λ·ω·ΔVar(weekly total)',
@@ -102,13 +95,6 @@ const TEXT = {
     weaknesses: ['Can give up more value', 'κ needs a sensible scale'],
     paper: 'Nash 1950; Kaneko and Nakamura 1979',
   },
-  maxmin_rate: {
-    how: 'Among drivers who are nearly as good as the best (within 25% of the best value), choose the one with the lowest pay per hour so far.',
-    formula: 'j* = argmin rate_j  over  {j : U_j ≥ 0.75 · max U}',
-    strengths: ['Helps the worst-off first', 'Clear value budget'],
-    weaknesses: ['Ignores the size of the gain', 'Can cost the most value'],
-    paper: 'Rawls 1971 (max-min); a new rule here',
-  },
 };
 
 const CONCEPTS = [
@@ -131,14 +117,11 @@ const CONCEPTS = [
     text: 'Learned rules keep a table V(time, zone, state) of how much a driver standing there can still earn. Training replays weeks and nudges each entry toward the reward plus the discounted value of where the trip ends.',
     formula: 'V(s) ← V(s) + α·(r + γ^k·V(s′) − V(s))' },
   { id: 'matching', title: 'Greedy versus optimal matching',
-    text: 'Greedy takes the best pair, then the best of what is left. The Hungarian method solves the whole batch for the best total. Optimal matching gains a little value but each single choice is harder to explain.',
+    text: 'Greedy takes the best pair, then the best of what is left. An optimal (Hungarian) matching solves the whole batch for the best total. REASSIGN, LAF, FairFare + optimal matching and Hours-weighted Nash welfare match each batch this way; the other rules pick greedily or request by request.',
     formula: 'max Σ score_ij  subject to one driver per request' },
   { id: 'nash', title: 'Nash welfare',
     text: 'Nash welfare maximises the sum of logs of what people get, so a rupee to someone with little counts more than a rupee to someone with a lot. Weighting by hours makes it hours-aware.',
     formula: 'W = Σ_j h_j·log(o_j / h_j + κ)' },
-  { id: 'maxmin', title: 'Max-min fairness',
-    text: 'Max-min helps the worst-off first: among drivers nearly as good as the best, pick the lowest pay per hour. A value budget keeps it from wasting trips.',
-    formula: 'j* = argmin rate_j over {j : U_j ≥ 0.75·max U}' },
   { id: 'leakage', title: 'No peeking at the test week',
     text: 'The dispatcher\'s travel tables come only from trips before the test week, while the world that scores outcomes uses all trips. Otherwise the dispatcher would know tomorrow\'s traffic and look better than it could be.',
     formula: 'dispatcher: tables(trips before test week);  world: tables(all trips)' },

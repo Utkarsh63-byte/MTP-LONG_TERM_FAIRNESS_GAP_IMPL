@@ -11,23 +11,25 @@ import zlib
 import numpy as np
 
 # ---------------------------------------------------------------- personas
-# Shifts are hours from the start of the test week (day 0 00:00). The live demo
-# starts on day 4 at 18:00, and all three are online then.
-#
-# Every persona starts a fresh evening shift at exactly 18:00 on day 4 (hour
-# 114), so all three begin the live demo idle, at home and close together.
-# Ramesh and Mohan take a break from 16:00 to 18:00 that day.
+# Shifts are hours relative to the moment the live session starts (0 = now, minus
+# = the past days of the week). A live session starts at the city's current local
+# time with 5 to 6 days of history, so every past shift fits. All three start a
+# fresh shift exactly now, so they begin the session idle, at home and close
+# together; their past shifts give them a week's history:
+# Ramesh 10 h on each of the last 4 days, Suresh 3 h on 3 of the last 4 days,
+# Mohan 4 h three days ago and 6 h earlier today (a 2-hour break before now).
 PERSONAS = [
     {"key": "ramesh", "first": "Ramesh", "group": 0, "archetype": 1, "home": "busiest",
-     "shifts": [(8, 19.5), (32, 43.5), (56, 67.5), (80, 91.5), (104, 112), (114, 120)],
+     "shifts": [(-106, -96), (-82, -72), (-58, -48), (-34, -24), (0, 8)],
      "persona": "Full-time. Drives about {hours} hours a week to support his family."},
     {"key": "suresh", "first": "Suresh", "group": 1, "archetype": 2, "home": "second",
-     "shifts": [(18, 21), (66, 69), (90, 93), (114, 120)],
-     "persona": "Part-time. Drives evenings after his day job, about {hours} hours a week."},
+     "shifts": [(-99, -96), (-51, -48), (-27, -24), (0, 5)],
+     "persona": "Part-time. Drives a few hours on some days, after his day job; about "
+                "{hours} hours a week."},
     {"key": "mohan", "first": "Mohan", "group": 1, "archetype": 1, "home": "quiet",
-     "shifts": [(42, 46), (106, 112), (114, 120)],
-     "persona": "Part-time, about {hours} hours a week. Online most of today, waiting "
-                "in a quiet area."},
+     "shifts": [(-76, -72), (-8, -2), (0, 6)],
+     "persona": "Part-time, about {hours} hours a week. Often online for hours in a "
+                "quiet area, waiting for a ride."},
 ]
 
 

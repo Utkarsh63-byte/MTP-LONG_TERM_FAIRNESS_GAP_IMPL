@@ -21,10 +21,12 @@ function expectLatLon(p) {
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 let clock;
+// the city's wall clock is pinned to Friday 18:00 in Bengaluru unless a test sets its own
+const FRIDAY_6PM_IST = Date.UTC(2026, 10, 20, 12, 30, 0);
 function make(opts = {}) {
   clock = 1_000_000;
   const backend = createMockBackend({
-    autoStart: false, now: () => clock, loadingMs: 0, seed: 3, ...opts,
+    autoStart: false, now: () => clock, wallClock: () => FRIDAY_6PM_IST, loadingMs: 0, seed: 3, ...opts,
   });
   return { backend, server: backend.server, engine: backend.server.engine };
 }
@@ -84,8 +86,14 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     const algos = await backend.algorithms(city.id);
     for (const a of algos) expectShape(a, 'Algorithm');
     const ids = algos.map((a) => a.id);
-    for (const id of ['nearest', 'greedy_eff', 'hungarian', 'greedy', 'reassign', 'laf', 'brp',
-      'kang', 'ours', 'ours_hungarian', 'nash_hours', 'maxmin_rate']) expect(ids).toContain(id);
+    // the app's ten rules, in display order (user test 3)
+    expect(ids).toEqual(['nearest', 'greedy_eff', 'greedy', 'reassign', 'laf', 'brp',
+      'kang', 'ours', 'ours_hungarian', 'nash_hours']);
+    for (const a of algos) {
+      expect(typeof a.fair_means).toBe('string');
+      expect(a.fair_means.length).toBeGreaterThan(0);
+      expect(typeof a.matching).toBe('string');
+    }
     expect(new Set(algos.map((a) => a.family))).toEqual(new Set(['apps', 'paper', 'yours', 'new']));
   });
 
@@ -275,7 +283,7 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     const s = await backend.session();
     const res = await backend.results(s.city);
     expectShape(res, 'Results');
-    expect(res.rows.length).toBe(12);
+    expect(res.rows.length).toBe(10);
     for (const r of res.rows) {
       expectShape(r, 'ResultRow');
       expect(Number.isInteger(r.idle)).toBe(true);
@@ -290,7 +298,8 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     expectShape(learn, 'Learn');
     expect(learn.concepts.length).toBeGreaterThanOrEqual(6);
     for (const c of learn.concepts) expectShape(c, 'Concept');
-    expect(learn.algorithms).toHaveLength(12);
+    expect(learn.algorithms).toHaveLength(10);
+    expect(learn.concepts.map((c) => c.id)).not.toContain('maxmin');
     for (const a of learn.algorithms) {
       expectShape(a, 'LearnAlgorithm');
       for (const st of a.steps) expectShape(st, 'LearnStep');
@@ -593,93 +602,61 @@ describe('mock backend: manual drivers and offers', () => {
   });
 });
 
-// ------------------------------------------------------------------ spotlight
-describe('mock backend: spotlight (CONTRACTS 6.2 rule 9)', () => {
-  const placeNamed = (geo, name) => {
-    const p = geo.places.find((x) => x.name === name);
-    return { lat: p.lat, lon: p.lon, name: p.name };
-  };
+// ------------------------------------------------------------------ user test 3
+// Every ride competes with the whole fleet, the service guarantee is always on, and a
+// session starts at the city's local time (Bengaluru in demo mode), as on the server.
+const placeNamed = (geo, name) => {
+  const p = geo.places.find((x) => x.name === name);
+  return { lat: p.lat, lon: p.lon, name: p.name };
+};
 
-  test('on by default; the suggested pickup is a place every demo driver can reach', async () => {
+describe('mock backend: one fleet, no demo switches', () => {
+  test('the session has no switches; the suggested pickup is a place every demo driver can reach', async () => {
     const { backend, s, geo } = await personasOnly();
-    expect(s.spotlight).toBe(true);
+    for (const k of ['spotlight', 'guarantee', 'focus_ids']) expect(s).not.toHaveProperty(k);
     expectLatLon(s.suggested_pickup);
     expect(geo.places.map((p) => p.name)).toContain(s.suggested_pickup.name);
     for (const id of s.persona_ids) {
       const p = await backend.driver(id);
       expect(pathLengthKm(lPath(p, s.suggested_pickup))).toBeLessThanOrEqual(MAX_PICKUP_KM);
     }
+    await expect(backend.control('spotlight', false)).rejects.toMatchObject({ status: 400 });
+    await expect(backend.control('guarantee', false)).rejects.toMatchObject({ status: 400 });
   });
 
-  test('a rider-tab ride is matched only among the demo drivers', async () => {
+  test('a rider-tab ride competes with the whole fleet', async () => {
     const { backend, engine } = make();
     const s = await backend.session();
     const geo = await backend.cityGeo(s.city);
     const ride = await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Forum Mall'));
+    expect(ride).not.toHaveProperty('searching_among');
     engine.step(31);
-    const r = engine.ride(ride.id);
-    expect(r.status).toBe('arriving');
-    expect(s.persona_ids).toContain(r.driver.id);
-    const dec = await backend.decision(r.decision_id);
+    const dec = await backend.decision(engine.ride(ride.id).decision_id);
     expectShape(dec, 'Decision');
-    expect(dec.spotlight).toBe(true);
-    expect(dec.candidates.length).toBeGreaterThan(1);
-    expect(dec.candidates.every((c) => s.persona_ids.includes(c.driver_id))).toBe(true);
-    expect(s.persona_ids).toContain(dec.counterfactual.chosen_driver_id);
+    expect(dec.candidates.some((c) => !s.persona_ids.includes(c.driver_id))).toBe(true);
   });
 
-  test('background rides never use the spotlight', async () => {
+  test('background rides are decided the same way', async () => {
     const { backend, engine } = make();
     for (let i = 0; i < 20; i += 1) engine.step(30);
     const assigned = engine.drainEvents().filter((e) => e.kind === 'assigned' && !e.manual);
     expect(assigned.length).toBeGreaterThan(0);
-    for (const e of assigned.slice(0, 5)) expect((await backend.decision(e.decision_id)).spotlight).toBe(false);
+    for (const e of assigned.slice(0, 5)) expectShape(await backend.decision(e.decision_id), 'Decision');
   });
 
-  test('with the spotlight off a rider-tab ride competes with the whole fleet', async () => {
-    const { backend, engine } = make();
-    const off = await backend.control('spotlight', false);
-    expect(off.spotlight).toBe(false);
-    const s = await backend.session();
-    const geo = await backend.cityGeo(s.city);
-    const ride = await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Forum Mall'));
-    engine.step(31);
-    const dec = await backend.decision(engine.ride(ride.id).decision_id);
-    expect(dec.spotlight).toBe(false);
-    expect(dec.candidates.some((c) => !s.persona_ids.includes(c.driver_id))).toBe(true);
-    await expect(backend.control('spotlight', 'yes')).rejects.toMatchObject({ status: 400 });
-  });
-
-  test('a ride is held for busy demo drivers, then opens to the fleet after 60 s', async () => {
-    const { backend, engine } = make();
-    const s = await backend.session();
-    const geo = await backend.cityGeo(s.city);
-    const near = placeNamed(geo, 'Cubbon Park');
-    const first = [];
-    for (let k = 0; k < 3; k += 1) first.push(await backend.requestRide(s.suggested_pickup, near));
-    const fourth = await backend.requestRide(s.suggested_pickup, near);
-    engine.step(31);
-    expect(first.map((r) => engine.ride(r.id).driver?.id).sort()).toEqual([...s.persona_ids].sort());
-    expect(engine.ride(fourth.id).status).toBe('searching'); // held for the demo drivers
-    engine.step(60);
-    const r4 = engine.ride(fourth.id);
-    expect(r4.status).toBe('arriving');
-    expect(s.persona_ids).not.toContain(r4.driver.id);
-    expect((await backend.decision(r4.decision_id)).spotlight).toBe(false);
-  });
-
-  test('turning the spotlight off is broadcast as a session message', async () => {
+  test('the suggested pickup sits next to a driver open in a Driver tab', async () => {
     const { backend } = make();
-    const conn = backend.connect('control');
-    const got = recorder(conn);
+    const s = await backend.session();
+    const v = (await backend.drivers()).find((d) => !d.persona && d.status === 'idle');
+    const tab = backend.connect('driver', v.id);
     await flush();
-    expect(got.session.at(-1).session.spotlight).toBe(true);
-    await backend.control('spotlight', false);
-    expect(got.session.at(-1).session.spotlight).toBe(false);
-    conn.close();
+    const sp = (await backend.session()).suggested_pickup;
+    expect(pathLengthKm(lPath(await backend.driver(v.id), sp))).toBeLessThanOrEqual(MAX_PICKUP_KM);
+    tab.close();
+    expect((await backend.session()).suggested_pickup).toEqual(s.suggested_pickup);
   });
 
-  test('a Driver tab on a demo driver gets the spotlight ride as an offer', async () => {
+  test('a Driver tab gets the ride as an offer when the rule picks that driver', async () => {
     const { backend, engine, s, geo, ids } = await personasOnly();
     const conn = backend.connect('driver', ids[1]);
     await flush();
@@ -689,100 +666,21 @@ describe('mock backend: spotlight (CONTRACTS 6.2 rule 9)', () => {
     engine.step(31);
     const me = await backend.driver(ids[1]);
     expect(me.offer?.ride_id).toBe(ride.id);
-    expect((await backend.decision(me.offer.decision_id)).spotlight).toBe(true);
     conn.close();
   });
-
-  test('when the rule would let the ride wait, the best-ranked demo driver still gets it', async () => {
-    const { backend, engine } = make();
-    const s = await backend.session();
-    const geo = await backend.cityGeo(s.city);
-    // far from every demo driver and a short trip: no demo driver would earn from it
-    const ride = await backend.requestRide(placeNamed(geo, 'Vidhana Soudha'), placeNamed(geo, 'Cubbon Park'));
-    engine.step(31);
-    const r = engine.ride(ride.id);
-    expect(s.persona_ids).toContain(r.driver.id);
-    const dec = await backend.decision(r.decision_id);
-    expect(dec.spotlight).toBe(true);
-    expect(dec.explanation).toMatch(/^Every score was at or below zero, so FairFare would normally let the ride wait; it goes to the best-ranked of the drivers you are watching \(demo focus\)\. /);
-  });
 });
 
-describe('mock backend: demo focus (CONTRACTS 6.2 rule 13)', () => {
-  const placeNamed = (geo, name) => {
-    const p = geo.places.find((x) => x.name === name);
-    return { lat: p.lat, lon: p.lon, name: p.name };
-  };
-
-  test('the focus drivers are the demo drivers plus any driver open in a Driver tab', async () => {
-    const { backend } = make();
-    const s = await backend.session();
-    expect(s.focus_ids).toEqual(s.persona_ids);
-    const tab = backend.connect('driver', 7);
-    await flush();
-    expect((await backend.session()).focus_ids).toEqual([7, ...s.persona_ids].sort((a, b) => a - b));
-    tab.close();
-    expect((await backend.session()).focus_ids).toEqual(s.persona_ids);
-  });
-
-  test('a searching rider-tab ride names the focus drivers who can reach it, for the first minute', async () => {
-    const { backend, engine } = make();
-    const s = await backend.session();
-    const geo = await backend.cityGeo(s.city);
-    // every demo driver busy: the ride is held for them, and the server says who they are
-    for (let k = 0; k < 3; k += 1) await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Cubbon Park'));
-    engine.step(31);
-    const ride = await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Forum Mall'));
-    const names = (await backend.personas()).map((p) => p.name);
-    expect(ride.searching_among).toEqual(names);
-    engine.step(30);
-    expect(engine.ride(ride.id).searching_among).toEqual(names);
-    engine.step(31);
-    expect(engine.ride(ride.id).searching_among).toBeNull(); // after a minute every driver competes
-    await backend.control('spotlight', false);
-    const other = await backend.requestRide(s.suggested_pickup, placeNamed(geo, 'Forum Mall'));
-    expect(other.searching_among).toBeNull();
-  });
-
-  test('a fleet driver open in a Driver tab gets a rider-tab ride first', async () => {
-    const { backend, engine } = make();
-    const s = await backend.session();
-    for (const id of s.persona_ids) await backend.setOnline(id, false); // the demo drivers cannot take it
-    const v = (await backend.drivers()).find((d) => !d.persona && d.status === 'idle');
-    const me = await backend.driver(v.id);
-    const tab = backend.connect('driver', v.id);
-    await flush();
-    const geo = await backend.cityGeo(s.city);
-    const ride = await backend.requestRide({ lat: me.lat, lon: me.lon, name: v.zone }, placeNamed(geo, 'Lalbagh'));
-    expect(ride.searching_among).toEqual([v.name]);
-    engine.step(31);
-    const p = await backend.driver(v.id);
-    expect(p.offer?.ride_id).toBe(ride.id);
-    expect((await backend.decision(p.offer.decision_id)).spotlight).toBe(true);
-    tab.close();
-  });
-});
-
-describe('mock backend: the service guarantee (CONTRACTS 6.2 rule 12)', () => {
-  const placeNamed = (geo, name) => {
-    const p = geo.places.find((x) => x.name === name);
-    return { lat: p.lat, lon: p.lon, name: p.name };
-  };
-
-  test('on by default; a rider-tab ride no trip pays for still goes to the best-ranked driver at once', async () => {
-    const { backend, engine } = make();
-    const s = await backend.session();
-    expect(s.guarantee).toBe(true);
-    await backend.control('spotlight', false);
-    const geo = await backend.cityGeo(s.city);
+describe('mock backend: the service guarantee is always on (CONTRACTS 6.2 rule 12)', () => {
+  test('a rider-tab ride no trip pays for still goes to the best-ranked driver at once', async () => {
+    const { backend, engine, s, geo } = await personasOnly();
+    // far from every demo driver and a short trip: no driver would earn from it
     const ride = await backend.requestRide(placeNamed(geo, 'Vidhana Soudha'), placeNamed(geo, 'Cubbon Park'));
     engine.step(31);
     const r = engine.ride(ride.id);
     expect(r.status).toBe('arriving');
+    expect(s.persona_ids).toContain(r.driver.id);
     const dec = await backend.decision(r.decision_id);
-    if (/^Every score/.test(dec.explanation)) {
-      expect(dec.explanation).toMatch(/a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one\. /);
-    }
+    expect(dec.explanation).toMatch(/^Every score was at or below zero, so FairFare would normally let the ride wait; a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one\. /);
   });
 
   test('nobody in reach: the pickup radius grows 50% a minute, up to twice the usual', async () => {
@@ -798,14 +696,54 @@ describe('mock backend: the service guarantee (CONTRACTS 6.2 rule 12)', () => {
     const dec = await backend.decision(r.decision_id);
     expect(dec.candidates.find((c) => c.chosen).pickup_km).toBeGreaterThan(MAX_PICKUP_KM);
   });
+});
 
-  test('switched off, a ride no trip pays for may wait', async () => {
-    const { backend } = make();
-    const off = await backend.control('guarantee', false);
-    expect(off.guarantee).toBe(false);
-    await expect(backend.control('guarantee', 'sometimes')).rejects.toMatchObject({ status: 400 });
+describe("mock backend: a session starts at the city's local time", () => {
+  test('Sunday morning in Bengaluru is a data Sunday with five days before it; a restart maps the new time', async () => {
+    let wall = Date.UTC(2026, 10, 15, 4, 0, 0); // Sun 09:30 in Bengaluru (UTC+5:30)
+    const { backend } = make({ wallClock: () => wall });
+    const s = await backend.session();
+    expectShape(s, 'Session');
+    expect(s.clock).toBe('Sun 09:30');
+    expect(s.timezone).toBe('Asia/Kolkata');
+    expect(s.local_start).toBe('2026-11-15T09:30:00+05:30');
+    expect(s.sim_iso).toBe('2024-02-25T09:30:00');
+    expect(s.data_window).toEqual(['2024-02-20', '2024-02-27']);
+    expect(s.t).toBe(5 * 86400 + 9.5 * 3600);
+    expect(s.demo_start_t).toBe(s.t);
+    wall = Date.UTC(2026, 10, 18, 8, 35, 30); // Wed 14:05:30
+    const r = await backend.startSession({});
+    expect(r.clock).toBe('Wed 14:05');
+    expect(r.sim_iso).toBe('2024-02-28T14:05:30');
+    expect(r.local_start).toBe('2026-11-18T14:05:30+05:30');
+    expect(r.data_window).toEqual(['2024-02-23', '2024-03-01']);
+  });
+
+  test('every weekday keeps its weekday and has 5 to 6 days of history', async () => {
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    for (let k = 0; k < 7; k += 1) {
+      const { backend } = make({ wallClock: () => Date.UTC(2026, 10, 16 + k, 18, 29, 0) }); // 23:59 IST
+      const s = await backend.session();
+      expect(s.clock).toBe(`${days[k]} 23:59`);
+      expect(s.t / 86400).toBeGreaterThanOrEqual(5);
+      expect(s.t / 86400).toBeLessThan(6);
+      expect(s.sim_iso.slice(0, 10) >= '2024-02-19' && s.data_window[1] <= '2024-03-04').toBe(true);
+    }
+  });
+
+  test('the demo drivers start a fresh shift now, with their week behind them', async () => {
+    const { backend } = make({ wallClock: () => Date.UTC(2026, 10, 18, 3, 0, 0) }); // Wed 08:30
+    const ps = await backend.personas();
+    for (const p of ps) expect(p.status).toBe('idle');
+    expect(ps.map((p) => Math.round(p.week.hours))).toEqual([40, 9, 10]);
+    expect(ps.map((p) => p.week.scheduled_hours)).toEqual([48, 14, 16]);
+    expect(ps.map((p) => Math.round(p.today.hours))).toEqual([0, 0, 6]);
+    expect(ps[0].persona).toBe('Full-time. Drives about 48 hours a week to support his family.');
+    expect(ps[1].persona).toBe('Part-time. Drives a few hours on some days, after his day job; about 14 hours a week.');
+    expect(ps[2].persona).toBe('Part-time, about 16 hours a week. Often online for hours in a quiet area, waiting for a ride.');
   });
 });
+
 
 // ------------------------------------------------------------------ live messages
 describe('mock backend: WebSocket-like messages', () => {

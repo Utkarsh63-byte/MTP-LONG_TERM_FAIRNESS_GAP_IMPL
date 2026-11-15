@@ -41,7 +41,7 @@ describe('REST helpers', () => {
     await api.compare('nyc', 'kang', 'ours');
     await api.results('nyc');
     await api.learn();
-    await api.scenario('friday-6pm');
+    await api.scenario('ramesh-or-suresh');
     expect(f.calls.map((c) => [c.method, c.url, c.body])).toEqual([
       ['GET', '/api/health', undefined],
       ['GET', '/api/cities', undefined],
@@ -67,7 +67,7 @@ describe('REST helpers', () => {
       ['GET', '/api/compare/nyc?a=kang&b=ours', undefined],
       ['GET', '/api/results/nyc', undefined],
       ['GET', '/api/learn', undefined],
-      ['POST', '/api/scenario/friday-6pm', undefined],
+      ['POST', '/api/scenario/ramesh-or-suresh', undefined],
     ]);
     const post = f.calls.find((c) => c.url === '/api/quote');
     expect(post.headers['Content-Type']).toBe('application/json');

@@ -15,12 +15,13 @@ import pytest
 from fairfare.algorithms import learn as L
 from fairfare.algorithms import registry as R
 
-CONTRACT_IDS = ["nearest", "greedy_eff", "hungarian", "greedy", "reassign", "laf", "brp",
-                "kang", "ours", "ours_hungarian", "nash_hours", "maxmin_rate"]
+CONTRACT_IDS = ["nearest", "greedy_eff", "greedy", "reassign", "laf", "brp",
+                "kang", "ours", "ours_hungarian", "nash_hours"]
 ALGO_KEYS = {"id", "name", "family", "how", "formula", "strengths", "weaknesses", "paper",
              "choice", "choice_name", "steps", "verdict"}
-CONCEPT_IDS = {"utility", "variance", "totals_vs_rate", "utilisation", "omega",
-               "value_table", "matching", "nash", "maxmin", "leakage"}
+CONCEPT_IDS = {"pay_vs_value", "utility", "variance", "totals_vs_rate", "utilisation",
+               "omega", "value_table", "matching", "nash", "leakage"}
+DROPPED = ("hungarian", "maxmin_rate", "Batch optimal matching", "Max-min", "max-min")
 
 
 @pytest.fixture(scope="module")
@@ -76,9 +77,26 @@ def test_learn_has_the_contract_shape(learn):
 def test_every_contract_algorithm_is_explained_in_order(learn):
     ids = [a["id"] for a in learn["algorithms"]]
     assert ids == CONTRACT_IDS
+    assert ids == [a["id"] for a in R.list_algorithms()]
     for a in learn["algorithms"]:
         spec = R.get_spec(a["id"])
         assert a["name"] == spec.name and a["family"] == spec.family
+
+
+def test_the_concepts_are_exactly_these_and_the_dropped_rules_never_appear(learn):
+    assert {c["id"] for c in learn["concepts"]} == CONCEPT_IDS
+    text = json.dumps(learn, ensure_ascii=False)
+    for word in DROPPED:
+        assert word not in text.replace("ours_hungarian", ""), word
+
+
+def test_matching_concept_is_computed_and_names_the_rules_that_match(learn):
+    m = next(c for c in learn["concepts"] if c["id"] == "matching")
+    # the 2 x 2 example: greedy takes the best single pair (₹100) then ₹10; the best total
+    # is ₹80 + ₹70
+    assert "total ₹110" in m["text"] and "total ₹150" in m["text"]
+    for rule in ("LAF", "FairFare + optimal matching", "Hours-weighted Nash welfare"):
+        assert rule in m["text"], rule
 
 
 def test_each_choice_is_a_candidate(learn):

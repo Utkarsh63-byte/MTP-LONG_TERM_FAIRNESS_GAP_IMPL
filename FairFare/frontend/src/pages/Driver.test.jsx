@@ -57,7 +57,7 @@ describe('Driver: rides that go to another driver', () => {
     fireEvent.click(toast);
     expect(await screen.findByRole('dialog', { name: /decision/i })).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: /why (suresh|mohan)\?/i })).toBeInTheDocument();
-    expect(screen.getByText('Only the demo drivers and drivers open in a Driver tab competed for this ride')).toBeInTheDocument();
+    expect(screen.queryByText(/demo focus|competed for this ride/i)).not.toBeInTheDocument();
   });
 
   test('no toast when the offer comes here; the offer card asks for attention', async () => {

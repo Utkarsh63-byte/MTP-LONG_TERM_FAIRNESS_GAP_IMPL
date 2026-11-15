@@ -1,4 +1,4 @@
-import { X, GitCompareArrows, Sparkles, UsersRound } from 'lucide-react';
+import { X, GitCompareArrows, Sparkles } from 'lucide-react';
 import { useBackend, useAsync } from '../api/backend';
 import { fmtHours, fmtKm, fmtNumber, fmtRate, firstName, groupName } from '../lib/format';
 import { ScoreBar, ScoreLegend, scoreScale } from './ScoreBar';
@@ -34,22 +34,10 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
             <Sparkles size={12} strokeWidth={2.4} className="shrink-0 text-accent" />
             <span className="truncate">{decision.algorithm_name}</span>
           </span>
-          {decision.spotlight && (
-            <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${dark ? 'bg-accent/15 text-emerald-300' : 'bg-accent-50 text-emerald-800 ring-1 ring-emerald-100'}`}>
-              <UsersRound size={12} strokeWidth={2.4} className="shrink-0" />
-              <span>Demo focus</span>
-            </span>
-          )}
           <span className={`text-[11px] tabular ${muted}`}>{decision.clock} · ride #{decision.ride_id}</span>
         </div>
       )}
       <p className={`${compact ? 'text-[13px]' : 'text-[15px]'} leading-relaxed ${dark ? 'text-white/85' : 'text-neutral-800'}`}>{decision.explanation}</p>
-      {decision.spotlight && (
-        <p className={`mt-2 flex items-center gap-1.5 text-[12.5px] font-semibold ${dark ? 'text-emerald-300' : 'text-emerald-700'}`}>
-          <UsersRound size={14} className="shrink-0" />
-          <span>Only the demo drivers and drivers open in a Driver tab competed for this ride</span>
-        </p>
-      )}
 
       {cf && (
         <div className={`mt-3 flex items-start gap-2.5 rounded-2xl px-3.5 py-3 ${dark ? 'bg-white/[0.05]' : 'bg-neutral-50 ring-1 ring-neutral-200/70'}`}>

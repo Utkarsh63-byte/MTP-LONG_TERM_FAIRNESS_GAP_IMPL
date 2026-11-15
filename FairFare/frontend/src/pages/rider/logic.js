@@ -2,7 +2,7 @@
 
 import { haversineKm } from '../../api/geo';
 import { TICK_DRIVER } from '../../api/contract';
-import { fmtKm, fmtKmLong, shortName } from '../../lib/format';
+import { fmtKmLong } from '../../lib/format';
 
 /** Rules that balance pay per hour between drivers (FairFare and its optimal-matching variant). */
 const HOURS_FAIR = new Set(['ours', 'ours_hungarian']);
@@ -54,33 +54,29 @@ export function defaultPickup(suggested, places) {
   return p ? { lat: p.lat, lon: p.lon, name: p.name } : null;
 }
 
-/**
- * Online demo drivers and their straight-line distance to `pickup`, from the
- * tick's driver rows, in persona order. `names` is [[id, first name], ...].
- * Null while something is unknown (no tick, no pickup, names not loaded).
- */
-export function demoDriversNearby(tickDrivers, names, pickup) {
-  if (!tickDrivers || !pickup || !names?.length) return null;
-  const rows = new Map();
-  for (const r of tickDrivers) rows.set(r[TICK_DRIVER.id], r);
-  const out = [];
-  for (const [id, name] of names) {
-    const r = rows.get(id);
-    if (!r) continue; // offline drivers are not in the tick
-    out.push({ id, name, km: haversineKm(pickup, { lat: r[TICK_DRIVER.lat], lon: r[TICK_DRIVER.lon] }) });
-  }
-  return out;
-}
+/** Straight-line radius of the home sheet's "free drivers nearby" line, in km. */
+export const NEARBY_KM = 2;
+const FREE = 1; // TICK_DRIVER_STATUS: idle
 
 /**
- * "Demo drivers nearby: Ramesh 0.8 km · Suresh 1.4 km · Mohan 2.1 km". Each name
- * and its distance are joined by no-break spaces so a narrow sheet wraps between drivers.
+ * How many free drivers (any driver, not only the demo ones) are within `km` of the
+ * pickup in a straight line, from the tick's driver rows. Null while unknown.
  */
-export function demoDriversLine(list) {
-  if (!list) return null;
-  if (!list.length) return 'The demo drivers are offline';
-  const nb = '\u00a0';
-  return `Demo drivers from your pickup (straight line): ${list.map((d) => `${d.name}${nb}${fmtKm(d.km).replace(' ', nb)}`).join(' · ')}`;
+export function freeDriversNear(tickDrivers, pickup, km = NEARBY_KM) {
+  if (!tickDrivers || !pickup) return null;
+  let n = 0;
+  for (const r of tickDrivers) {
+    if (r[TICK_DRIVER.status] !== FREE) continue;
+    if (haversineKm(pickup, { lat: r[TICK_DRIVER.lat], lon: r[TICK_DRIVER.lon] }) <= km) n += 1;
+  }
+  return n;
+}
+
+/** "3 free drivers within 2 km", as ride apps show the cars around you. */
+export function nearbyLine(n, km = NEARBY_KM) {
+  if (n == null) return null;
+  if (n === 0) return `No free driver within ${km} km right now`;
+  return `${n} free ${n === 1 ? 'driver' : 'drivers'} within ${km} km`;
 }
 
 /** "Ramesh, Suresh and Mohan". */
@@ -95,16 +91,9 @@ export function ruleName(session) {
   return session.algorithm_name || session.algorithm || 'FairFare';
 }
 
-/**
- * What happens to a searching ride. `ride.searching_among` (from the server) names
- * the demo-focus drivers who can reach it; null means every driver nearby competes.
- */
+/** What happens to a searching ride: every free driver nearby competes, and the rule chooses. */
 export function searchingLine(ride, session) {
   const rule = ruleName(session);
-  const among = Array.isArray(ride?.searching_among) ? ride.searching_among.filter(Boolean) : [];
-  const focus = '(demo focus: the drivers you can watch)';
-  if (among.length === 1) return `${rule} is offering your ride to ${shortName(among[0])} first ${focus}`;
-  if (among.length > 1) return `${rule} is choosing between ${joinNames(among.map(shortName))} ${focus}`;
   if (HOURS_FAIR.has(session?.algorithm ?? 'ours')) return `${rule} is choosing the driver nearby who keeps pay per hour fair`;
   return `${rule} is choosing a driver nearby`;
 }

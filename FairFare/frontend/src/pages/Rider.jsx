@@ -13,12 +13,11 @@ import { ErrorBox } from '../components/ErrorBox';
 import { Skeleton } from '../components/Skeleton';
 import { PausedBanner } from '../components/PausedBanner';
 import { useSize } from '../lib/useSize';
-import { firstName } from '../lib/format';
 import { PlaceSearch } from './rider/PlaceSearch';
 import {
   ArrivingSheet, DoneSheet, EndedSheet, HomeSheet, OnTripSheet, PinSheet, QuoteSheet, SearchingSheet,
 } from './rider/RiderSheets';
-import { defaultPickup, demoDriversLine, demoDriversNearby, mapTapField, tapVerdict } from './rider/logic';
+import { defaultPickup, freeDriversNear, mapTapField, nearbyLine, tapVerdict } from './rider/logic';
 
 const RIDER = 'Asha';
 const ll = (p) => (p ? [p.lon, p.lat] : null);
@@ -52,7 +51,8 @@ export default function Rider() {
   const places = useRef({ pickup, dropoff });
   places.current = { pickup, dropoff };
 
-  // default pickup: the session's suggested pickup (a place the demo drivers can reach), else
+  // default pickup: the session's suggested pickup (next to the drivers open in a Driver tab, else
+  // where the demo drivers can reach), else
   // the city's first place until a suggestion arrives (e.g. while the city warms up). Once a
   // suggestion or the rider's own choice is in, the pickup stays put.
   const pickupAuto = useRef(true);
@@ -66,17 +66,6 @@ export default function Rider() {
     if (suggested) pickupAuto.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggestedKey, geo.data, phase]);
-
-  // the demo drivers (personas), for the spotlight lines
-  const personas = useAsync(() => (session?.city ? backend.personas() : Promise.resolve([])), [backend, session?.city]);
-  const personaIdsKey = (session?.persona_ids ?? []).join(',');
-  const personaNames = useMemo(() => {
-    const byId = new Map((personas.data ?? []).map((p) => [p.id, firstName(p.name)]));
-    const ids = session?.persona_ids?.length ? session.persona_ids : [...byId.keys()];
-    return ids.filter((id) => byId.has(id)).map((id) => [id, byId.get(id)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personas.data, personaIdsKey]);
-  const spotlightOn = Boolean(session?.spotlight);
 
   const loadQuote = useCallback(async (p, d) => {
     setQuote({ data: null, error: null, loading: true });
@@ -246,12 +235,12 @@ export default function Rider() {
     [popular.data, pickup],
   );
 
-  // spotlight lines, read from the live ticks (strings, so ticks re-render only when they change)
-  const selDemoLine = useCallback(
-    (s) => (spotlightOn && phase === 'home' ? demoDriversLine(demoDriversNearby(s.tick?.drivers, personaNames, pickup)) : null),
-    [spotlightOn, phase, personaNames, pickup],
+  // free drivers near the pickup, read from the live ticks (a string, so ticks re-render only when it changes)
+  const selNearby = useCallback(
+    (s) => (phase === 'home' ? nearbyLine(freeDriversNear(s.tick?.drivers, pickup)) : null),
+    [phase, pickup],
   );
-  const demoLine = useLiveState(selDemoLine);
+  const nearby = useLiveState(selNearby);
   const learnHref = href('/learn');
 
   let sheet;
@@ -281,7 +270,7 @@ export default function Rider() {
   } else {
     sheet = (
       <HomeSheet
-        clock={session?.clock} pickup={pickup} suggestions={suggestions} demoLine={demoLine}
+        clock={session?.clock} pickup={pickup} suggestions={suggestions} nearby={nearby}
         onWhereTo={() => { setField('dropoff'); setPhase('search'); }}
         onPick={(p) => choose({ lat: p.lat, lon: p.lon, name: p.name }, 'dropoff')}
         onEditPickup={() => { setField('pickup'); setPhase('search'); }}

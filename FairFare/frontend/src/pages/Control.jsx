@@ -15,7 +15,7 @@ import { EarningsScatter, EventFeed, KpiGrid, Panel, RatioChart, riderRideIds } 
 import { StoryOverlay } from './control/StoryOverlay';
 
 const STORIES = [
-  { name: 'friday-6pm', label: 'Friday 6 pm', icon: Clock4 },
+  { name: 'ramesh-or-suresh', label: 'Ramesh or Suresh?', icon: Clock4 },
   { name: 'rush-hour', label: 'Rush hour', icon: CloudRain },
   { name: 'mohan-waiting', label: 'Mohan waiting', icon: UserRoundSearch },
 ];

@@ -190,17 +190,37 @@ seasonal_naive_week(cfg, test_sc, bundle=None, weeks=1) -> ltf Scenario
 dispatch_utility_for(sc, bundle) -> ltf UtilityModel   # same settings, train tables
 with_utility(sc, um) -> Scenario                       # same scenario seen through `um`
 calibrate_city_omegas(bundle, cfg, test_sc=None) -> dict   # efficiency-only warm-up, train week
-append_personas(sc) -> Scenario                        # Ramesh, Suresh, Mohan appended last
-load_runtime(city_id, personas=True, unit="money", bundle_path=None, models_dir=None) -> CityRuntime
+append_personas(sc, start_slot) -> Scenario            # Ramesh, Suresh, Mohan appended last,
+                                                       # a fresh shift for all three at start_slot
+load_runtime(city_id, personas=True, unit="money", bundle_path=None, models_dir=None,
+             window=None) -> CityRuntime               # window None: the test week (offline, tests)
+live_window(meta, now=None) -> LiveWindow              # the city's local time mapped into the data
+build_window_scenario(bundle, cfg, start, end, seed=None) -> ltf Scenario   # sample rate pinned
+load_live_runtime(city_id, now=None, unit="money", bundle_path=None, models_dir=None)
+    -> CityRuntime                                     # a live session: load_runtime(window=...)
 ```
+
+**Live sessions start at the city's local time** (user test 3). `live_window(meta, now)`
+reads the wall clock `now` (aware; naive = UTC; default the real clock) in
+`meta.timezone` and maps its weekday and time of day onto the data: of the days in
+the training week + test week with that weekday that leave 5 full days before them
+and 2 after, the latest. The window is 7 days from 00:00 five days earlier, so the
+start (`LiveWindow.start_t` seconds after `start`) has 5 to 6 days of history and
+1 to 2 days after it. `LiveWindow(start, end, start_t, local, timezone)`: `start`,
+`end` are data dates (end exclusive), `local` the city's wall clock (ISO with
+offset). The window scenario uses the training-week then test-week schedules of the
+bundle fleet (New York: the research `build_scenario(cfg, start=, end=)`), the trained
+`omegas.json` sample rate, and the same tables. Offline results keep the test week.
 
 `CityRuntime` fields: `city_id, bundle, meta, cfg` (omegas applied), `scenario`
 (test week, personas appended last), `world_utility` (= `scenario.utility`, tables
 from all trips), `dispatch_utility` (tables from trips before the test week),
 `models_dir, omegas, driver_names` (list of n str), `driver_cars` (list of n
 `{"car","colour","plate","rating"}`), `persona_ids` (e.g. `[200, 201, 202]`),
-`node_lat, node_lon` (arrays), `demo_start_slot` (= 4*288 + 18*12 = 1368),
-`base_drivers`; properties `timeline, drivers, n_nodes, currency`.
+`node_lat, node_lon` (arrays), `demo_start_slot` (fixed runtime: 4*288 + 18*12 = 1368,
+day 4 at 18:00; live: `int(window.start_t // 300)`), `demo_start_t` (seconds, exact),
+`window` (`LiveWindow` or None), `base_drivers`; properties `timeline, drivers,
+n_nodes, currency`.
 
 Money utility (what a driver earns from one assignment, net of the empty drive):
 `U = fare_per_km * dist(s,d) / c_p(s,d) - fare_per_km * dist(g,s) * c_p(g,s)`,
@@ -211,11 +231,13 @@ gives the 5-minute slots the trip takes; `utility.feasible(g, s)` is
 
 Driver groups: 0 full-time (>= 40 h/week), 1 part-time (<= 20 h), 2 in-between.
 
-Personas (`people.PERSONAS`, appended as the last three drivers, all online on
-day 4 at 18:00 when the live demo starts):
-**Ramesh** (full-time, 61 h, home = busiest pickup zone),
-**Suresh** (part-time evenings, 15 h, home = second busiest),
-**Mohan** (part-time, 17 h, online all of day 4 from 10:00, home = a quiet zone).
+Personas (`people.PERSONAS`, appended as the last three drivers). Shifts are hours
+relative to the session start; all three start a fresh shift then, at home:
+**Ramesh** (full-time, 48 h: 10 h on each of the 4 days before, 8 h from the start,
+home = busiest pickup zone), **Suresh** (part-time, 14 h: 3 h on 3 of the days
+before, 5 h from the start, home = second busiest), **Mohan** (part-time, 16 h: 4 h
+three days before, 6 h ending 2 h before the start, 6 h from the start, home = a
+quiet zone). Homes are within 0.8 x `max_pickup_km` of each other.
 `people.driver_names(city_id, n)`, `people.persona_names(city_id)`,
 `people.driver_cars(city_id, n)` generate deterministic names and cars.
 
@@ -229,7 +251,8 @@ driver column). Optional hooks: `sync(state: FleetState)` (rebuild internal
 state from real outcomes) and `explain_candidates(ctx, row) -> list[dict]`.
 
 ```python
-list_algorithms(models_dir=None) -> list[dict]  # id, name, family, short, gaps, model, trained, available
+list_algorithms(models_dir=None) -> list[dict]  # id, name, family, short, gaps, model, trained,
+                                                # available, fair_means, matching (plain words)
 make_policy(algo_id, cfg, scenario, models_dir=None, allow_untrained=False) -> policy
     # learned rules raise FileNotFoundError without models_dir/<model>.npz unless allow_untrained
     # every policy gets .algo_id and .algo_name
@@ -248,11 +271,14 @@ explain(policy, ctx, row) -> list[dict]   # feasible drivers for request `row`, 
 `registry` imports `fairfare.algorithms.new_policies` at the end if that module
 exists, so new rules register themselves.
 
+The app has exactly these ten rules (user test 3 dropped "Batch optimal matching" and
+"Max-min value per hour"; the optimal-matching helper `new_policies._optimal_matching`
+stays, used by `ours_hungarian` and `nash_hours`):
+
 | id | name | family | model |
 |---|---|---|---|
 | `nearest` | Nearest driver | apps | |
 | `greedy_eff` | Greedy, value only | apps | |
-| `hungarian` | Batch optimal matching | apps | |
 | `greedy` | Greedy with the paper's fairness | paper | |
 | `reassign` | REASSIGN (Lesmana et al. 2019) | paper | |
 | `laf` | LAF (Shi et al. 2021) | paper | |
@@ -261,7 +287,6 @@ exists, so new rules register themselves.
 | `ours` | FairFare (hours-aware fairness) | yours | ours |
 | `ours_hungarian` | FairFare + optimal matching | new | ours |
 | `nash_hours` | Hours-weighted Nash welfare | new | |
-| `maxmin_rate` | Max-min pay per hour | new | |
 
 ---
 
@@ -309,9 +334,10 @@ from one thread (the API's event loop); they return contract-shaped dicts.
 ```python
 LiveEngine(runtime, algo_id="ours", speed=10.0, start_t=None, warm_start=True,
            allow_untrained=False, clock=time.monotonic, seed=0)
-  # start_t defaults to runtime.demo_start_slot * 300. Warm start = run_replay of
-  # the same algorithm up to that slot (dispatch_utility = runtime.dispatch_utility),
-  # then continue in continuous time from that state (busy drivers mid-trip).
+  # start_t defaults to runtime.demo_start_t (a live session: the city's local time, to
+  # the second). Warm start = run_replay of the same algorithm up to that time's slot
+  # (dispatch_utility = runtime.dispatch_utility), then continue in continuous time from
+  # that state (busy drivers mid-trip) up to start_t.
 .t, .speed, .running, .algo_id, .traffic (1.0), .surge (1.0)
 .advance(real_dt)          # if running: move t by real_dt*speed; always: offer timeouts (real time)
 .step(sim_seconds)         # move t by sim_seconds even when paused (tests, stories)
@@ -327,7 +353,7 @@ LiveEngine(runtime, algo_id="ours", speed=10.0, start_t=None, warm_start=True,
 .decision(decision_id) -> Decision
 .drain_events() -> [Event]       # events since the last call
 .drain_ride_updates() -> [Ride]  # rider-tab rides changed since the last call
-.story(name) -> Story            # "friday-6pm" | "rush-hour" | "mohan-waiting"
+.story(name) -> Story            # "ramesh-or-suresh" | "rush-hour" | "mohan-waiting"
 ```
 
 Rules:
@@ -370,14 +396,12 @@ Rules:
    part-time groups has at least 3 such drivers (the offline frames use the same
    rule). `history` gets a point every 10 simulated minutes.
 
-9. **Spotlight** (on by default, `set_spotlight`): a rider-tab ride is matched
-   only among the idle demo drivers for its first `spotlight_fallback_s = 60`
-   simulated seconds, and held back from the fleet meanwhile, but only while some
-   online demo driver can reach the pickup. If the rule takes no action (every
-   score <= 0), the ride still goes to the rule's best-ranked demo driver and the
-   explanation says so. Then it competes like any ride. Background rides never use
-   the spotlight. `session()["suggested_pickup"]` is the place most demo drivers
-   can reach. Persona homes are chosen within 0.8 x `max_pickup_km` of each other.
+9. **One fleet** (user test 3; replaces the old "spotlight" / "demo focus" switch):
+   every waiting ride, rider-tab rides included, meets every free driver in one
+   dispatch round; nobody is favoured. `session()["suggested_pickup"]` (the Rider
+   tab's default pickup) is next to the drivers open in a Driver tab (free ones first),
+   else the place most demo drivers can reach; ties go to the place nearest to all of
+   them. It is only a suggestion.
 10. A ride whose pickup and drop-off are under 50 m apart is refused (400).
 11. **Pay vs value** (user test 2). *Pay* = what a driver takes home = the city's
     `tariff.driver_share` (0.75 New York and Chicago, 0.80 Bengaluru) x the rider's
@@ -387,15 +411,15 @@ Rules:
     traffic, minus the empty drive at the same rate); it can be negative; it is what
     the rules rank and balance (`cum_utility`, `Candidate.value/rate`,
     `Metrics.rate_*`, `Offer.dispatch_value`). Never show value as pay.
-12. **Service guarantee** (`set_guarantee`, on by default): if the rule takes no
-    action, a rider-tab ride goes to the rule's best-ranked free driver in reach at
-    once, and a background ride after `guarantee_after_s = 120` s of waiting (a trip
-    whose value is positive is preferred). A rider-tab ride nobody can reach gets a
-    pickup radius that grows 50% a minute, up to 2x `max_pickup_km`.
-13. **Demo focus** (the `spotlight` switch): the focus drivers are the three personas
-    **plus any driver open in a Driver tab** (`Session.focus_ids`).
-    `Ride.searching_among` names the focus drivers who can reach a searching
-    rider-tab ride (null = every driver competes).
+12. **Service guarantee** (always on, the same for every rule; an app service layer,
+    not part of the thesis): if the rule takes no action, a rider-tab ride goes to the
+    rule's best-ranked free driver in reach at once, and a background ride after
+    `guarantee_after_s = 120` s of waiting (a trip whose value is positive is
+    preferred); the explanation says so, and the counterfactual follows the same rule.
+    A rider-tab ride nobody can reach gets a pickup radius that grows 50% a minute, up
+    to 2x `max_pickup_km`.
+13. (removed in user test 3: the demo-focus drivers, `Session.focus_ids` and
+    `Ride.searching_among`.)
 14. **Service area**: pickups must be inside it (a zone polygon, or within 1.5 km of
     a zone centre); drop-offs may be up to 30 km outside it, priced with 1.3 road km
     per straight-line km at the city's speed for that hour (`dropoff_outside_km`).
@@ -409,7 +433,10 @@ L-shaped paths rotated by the grid angle, position and bearing along a path.
 
 ## 7. HTTP API + WebSocket (FastAPI, port 8000)
 
-App factory: `fairfare.api.app.create_app(cities=None, results_dir=None, start_engine=True) -> FastAPI`;
+App factory: `fairfare.api.app.create_app(cities=None, results_dir=None, start_engine=True,
+default_city=None, tick_hz=5.0, frontend_dist=None, geocoder=None, now=None) -> FastAPI`
+(`now()` = the wall clock live sessions start from; every session start or restart maps the
+city's local time again);
 module-level `app = create_app()` for `uvicorn fairfare.api.app:app`. One live
 session at a time (one city, one engine), shared by every browser tab. Building
 a session (warm start) runs in a worker thread; `Session.loading` is true meanwhile.
@@ -426,10 +453,10 @@ Errors: HTTP 4xx with `{"detail": "plain sentence"}`. Coordinates rounded to 5 d
 | GET | `/api/health` | `{"ok": true, "app": "FairFare"}` |
 | GET | `/api/cities` | `[City]` |
 | GET | `/api/city/{id}/geo` | `{"city", "zones": GeoJSON, "nodes": [{node_id,name,lat,lon}], "places": [Place], "center", "zoom", "bbox"}` |
-| GET | `/api/algorithms?city=nyc` | `[{id,name,family,short,gaps,model,trained,available}]` |
+| GET | `/api/algorithms?city=nyc` | `[{id,name,family,short,gaps,model,trained,available,fair_means,matching}]` |
 | GET | `/api/session` | `Session` |
 | POST | `/api/session` | `{"city","algorithm","speed"}` (all optional) resets; returns `Session` |
-| POST | `/api/session/control` | `{"action": "play"\|"pause"\|"speed"\|"algorithm"\|"traffic"\|"surge"\|"spotlight"\|"guarantee", "value": ...}` returns `Session` (`spotlight`, `guarantee` take true/false) |
+| POST | `/api/session/control` | `{"action": "play"\|"pause"\|"speed"\|"algorithm"\|"traffic"\|"surge", "value": ...}` returns `Session` |
 | POST | `/api/quote` | `{"pickup": LatLon, "dropoff": LatLon}` returns `Quote` |
 | POST | `/api/rides` | `{"pickup": LatLon, "dropoff": LatLon, "rider_name"?}` returns `Ride` |
 | GET | `/api/rides/{id}` | `Ride` |
@@ -446,7 +473,7 @@ Errors: HTTP 4xx with `{"detail": "plain sentence"}`. Coordinates rounded to 5 d
 | GET | `/api/drivers` | `[DriverSummary]` for every driver (the Driver tab's picker) |
 | GET | `/api/suggestions?lat=&lon=&limit=4` | `[Suggestion]` computed from the trip data |
 | GET | `/api/reverse?lat=&lon=&city=` | `SearchResult` naming a tapped point (Photon reverse; offline: nearest place or zone) |
-| POST | `/api/scenario/{name}` | `friday-6pm` \| `rush-hour` \| `mohan-waiting`; returns `Story` |
+| POST | `/api/scenario/{name}` | `ramesh-or-suresh` \| `rush-hour` \| `mohan-waiting`; returns `Story` |
 | GET | `/` and any non-`/api` path | `frontend/dist/index.html` (SPA), static assets from `frontend/dist` |
 
 ### Shapes
@@ -459,11 +486,12 @@ LatLon   {"lat": 41.88, "lon": -87.63, "name": "Willis Tower"}          // name 
 Session  {"city","city_name","algorithm","algorithm_name","speed","running","loading",
           "t","clock","sim_iso","currency","traffic","surge","persona_ids":[200,201,202],
           "demo_start_t","n_drivers","dispatch_interval_s","offer_timeout_s",
-          "spotlight": true,             // demo focus: rider-tab rides go to focus drivers first
-          "suggested_pickup": LatLon|null, // the place most demo drivers can reach (Rider default)
-          "guarantee": true,             // never leave a rider waiting next to a free driver
-          "focus_ids": [200,201,202],    // personas + drivers open in a Driver tab
-          "driver_share": 0.75}          // drivers keep this share of the fare
+          "suggested_pickup": LatLon|null, // next to the Driver-tab drivers (Rider default)
+          "driver_share": 0.75,          // drivers keep this share of the fare
+          "timezone": "America/New_York",            // the city's IANA zone
+          "local_start": "2026-11-15T11:03:11-05:00"|null,  // its wall clock at the start
+          "data_window": ["2016-03-22","2016-03-29"]}       // the days of data replayed
+          // t = seconds since data_window[0] 00:00; clock = the simulated weekday and time
 DriverSummary {"id","name","group","group_name","status","online","manual","persona",
                "zone","hours_week","pay_week","pay_rate","trips","car","rating"}
 Suggestion {"name","lat","lon","kind","zone","rides_per_hour"}   // busiest destinations from
@@ -496,15 +524,14 @@ Offer    {"id","ride_id","driver_id","decision_id","pickup":LatLon,"dropoff":Lat
           "driver_share",                 // earn = driver_share x fare: the driver's pay, > 0
           "dispatch_value","trip_value","deadhead_cost"}  // the rule's score: trip_value - deadhead_cost
 Quote and Ride also carry "dropoff_outside_km"; Quote "driver_pay","driver_share";
-Ride "searching_among": [names]|null.  Candidate also "pay_rate" ("rate" = value per hour).
+Candidate also "pay_rate" ("rate" = value per hour).
 Metrics also "pay_ratio","pay_ft","pay_pt" (take-home pay per hour; "rate_*" = value).
 ResultRow also "pay_ratio","pay_ft","pay_pt","pay_total"; Compare frames also "pay_ratio".
 Decision {"id","t","clock","ride_id","algorithm","algorithm_name","chosen_driver_id",
           "chosen_name","candidates":[Candidate],
           "counterfactual":{"algorithm","algorithm_name","chosen_driver_id","chosen_name",
                             "candidates":[Candidate]}|null,
-          "explanation":"plain sentence",
-          "spotlight": bool}              // true: only the demo drivers competed
+          "explanation":"plain sentence"}
 Candidate {"driver_id","name","group","pickup_km","pickup_min","value","pay_penalty",
            "access_penalty","future","score","hours_week","rate","busy_share","chosen"}
 Metrics  {"rate_ratio","rate_ft","rate_pt","rate_var","rate_within","rate_between",
@@ -592,3 +619,14 @@ Rider and Driver look like a real ride app on a phone (Uber-like: clean
 black/white, bold type, bottom sheets). Control room: dark full-screen
 dashboard. Colours: full-time blue `#3B82F6`, part-time orange `#F97316`,
 in-between violet `#8B5CF6`, FairFare accent green `#10B981`.
+
+User test 3: Home's *Choose the dispatch rule* is a radio list of the ten rules grouped
+by family (`role="radiogroup"`, label "Dispatch rule") beside a detail card
+(`data-testid="rule-detail"`): the rule's `short` text, gaps, `fair_means`, `matching`,
+and its offline-week numbers in the chosen city from `/api/results` (value-per-hour
+PT/FT ratio, total value as a share of the best rule there, service rate), with links
+to Learn and Results. The Control room has no switches; its clock
+(`data-testid="sim-clock"`) says "Replaying <day of data>" and its title the local time
+the session started at. The Rider home sheet shows "N free drivers within 2 km"
+(any driver). The mock engine follows the same rules, in Bengaluru time (UTC+5:30);
+its `wallClock` option pins the start in tests.

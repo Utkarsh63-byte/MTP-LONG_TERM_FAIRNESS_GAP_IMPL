@@ -48,7 +48,9 @@ position and bearing at a fraction of the path. Tests for each.
 
 Interface and rules: CONTRACTS 6.2 (read it twice). Additional detail:
 
-* **Start.** `start_t = runtime.demo_start_slot * 300` by default. Warm start:
+* **Start.** `start_t = runtime.demo_start_t` by default (user test 3: a live session's
+  runtime starts at the city's local time, `adapter.load_live_runtime`; tests use the
+  fixed day 4 at 18:00). Warm start:
   `run_replay(runtime.scenario, policy, runtime.dispatch_utility, stop_slot=slot)`
   with the session's algorithm, then convert to continuous state: per driver
   `cum_utility`, `busy_slots`, `n_trips`, node; drivers still busy are placed
@@ -103,8 +105,9 @@ Interface and rules: CONTRACTS 6.2 (read it twice). Additional detail:
   `[hours, earnings, group, id]`. `history` point every 10 simulated minutes (keep
   the last 1,000).
 * **Stories** (`story(name)`), computed from live state, never scripted numbers:
-  `friday-6pm`: rider request at the place nearest to Ramesh and Suresh (both
-  personas online at 18:00 on day 4); compute what `kang` and `ours` would choose on
+  `ramesh-or-suresh` (was `friday-6pm`): rider request at the place nearest to Ramesh
+  and Suresh (both start a fresh shift at the session start); compute what `kang` and
+  `ours` would choose on
   the same snapshot (resynced shadow policies) and create the real ride; text built
   from their hours, earnings and rates. `rush-hour`: `traffic` 1.6 and `surge` 1.5,
   a long cross-town request, decisions for both rules. `mohan-waiting`: a request

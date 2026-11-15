@@ -2,8 +2,31 @@ import { describe, expect, test } from 'vitest';
 import {
   fmtMoney, fmtMoneyCompact, fmtRate, fmtHours, fmtRatio, fmtPct, fmtKm, fmtMin,
   fmtNumber, fmtSig, initials, groupColor, groupName, ratioTone, splitClock,
-  fmtSigned, GROUPS, ACCENT, firstName, shortName, fmtKmLong,
+  fmtSigned, GROUPS, ACCENT, firstName, shortName, fmtKmLong, fmtLocalClock, fmtDataDay, sessionDataDay,
 } from './format';
+
+describe('the city clock and the data day (read as written, never in the browser time zone)', () => {
+  test("a city's local time from an ISO time with its offset", () => {
+    expect(fmtLocalClock('2026-11-15T09:59:26-05:00')).toBe('Sun 09:59');
+    expect(fmtLocalClock('2026-11-20T18:00:00+05:30')).toBe('Fri 18:00');
+    expect(fmtLocalClock('2026-11-16T00:04:59Z')).toBe('Mon 00:04');
+    expect(fmtLocalClock(null)).toBe('–');
+    expect(fmtLocalClock('soon')).toBe('–');
+  });
+  test('the day of data a session replays', () => {
+    expect(fmtDataDay('2016-03-27T09:58:04')).toBe('Sun 27 Mar 2016');
+    expect(fmtDataDay('2024-03-01')).toBe('Fri 1 Mar 2024');
+    expect(fmtDataDay('2019-03-31T23:59:59')).toBe('Sun 31 Mar 2019');
+    expect(fmtDataDay(undefined)).toBe('–');
+  });
+  test('the data day moves on with the simulated clock, past midnight too', () => {
+    const s = { data_window: ['2024-02-25', '2024-03-03'], t: 5 * 86400 + 18 * 3600, sim_iso: '2024-03-01T18:00:00' };
+    expect(sessionDataDay(s)).toBe('Fri 1 Mar 2024');
+    expect(sessionDataDay({ ...s, t: 6 * 86400 + 60 })).toBe('Sat 2 Mar 2024');
+    expect(sessionDataDay({ sim_iso: '2016-03-27T09:58:04' })).toBe('Sun 27 Mar 2016'); // an older server
+    expect(sessionDataDay(null)).toBe('–');
+  });
+});
 
 describe('money', () => {
   test('dollars: two decimals below 1000, grouping above', () => {
