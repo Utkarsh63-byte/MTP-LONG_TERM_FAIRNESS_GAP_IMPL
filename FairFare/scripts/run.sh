@@ -2,7 +2,7 @@
 # Start FairFare with one command: builds the web app if it changed, then serves
 # everything (web app, REST API, WebSocket) on http://localhost:8000.
 #
-#   scripts/run.sh                      # default city (Chicago)
+#   scripts/run.sh                      # default city (New York; see DEFAULT_PREFERENCE in api/app.py)
 #   FAIRFARE_CITY=bengaluru scripts/run.sh
 #   PORT=8001 scripts/run.sh
 set -euo pipefail
