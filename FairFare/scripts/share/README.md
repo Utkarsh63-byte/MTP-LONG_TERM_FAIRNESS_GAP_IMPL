@@ -146,6 +146,7 @@ The web app's own tests need Node.js: `cd FairFare/frontend`, `npm install`, `np
 
 * *"FairFare needs Python 3.12 or newer"*: install it from https://www.python.org/downloads/
   (on Ubuntu or Debian also `sudo apt install python3-venv`).
+* *Permission denied* for `./install.sh`: run `bash install.sh` and `bash run.sh` instead.
 * *Address already in use*: another program uses port 8000; run with `PORT=8001`.
 * *A ride keeps searching*: check that the clock runs (Play in the Control room).
 * *The clock stopped*: a session replays seven days of data and ends one to two days after
