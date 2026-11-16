@@ -28,7 +28,7 @@ from fairfare.algorithms.learn import build_learn
 CITIES = ["nyc", "chicago", "bengaluru"]
 RESULT_KEYS = ["rate_ratio", "rate_between", "total_value", "service_rate"]
 SECTIONS = ["How to use this handbook", "Contents", "The problem", "Building blocks",
-            "The ten rules", "Results across the three cities",
+            "The nine rules", "Results across the three cities",
             "Limitations and threats to validity", "Question drill", "Glossary"]
 
 
@@ -168,7 +168,7 @@ def test_content_sections_follow_the_spec(doc):
 
 def test_content_contains_every_rule_name(doc):
     names = [a["name"] for a in R.list_algorithms()]
-    assert len(names) == 10
+    assert len(names) == 9
     text = doc.text()
     for nm in names:
         assert nm in text, nm
@@ -221,7 +221,7 @@ def test_content_choices_equal_build_learn(doc, learn):
     from fairfare.handbook.content import choice_sentence
 
     text = doc.text()
-    assert len(learn["algorithms"]) == 10
+    assert len(learn["algorithms"]) == 9
     for a in learn["algorithms"]:
         assert doc.meta["choices"][a["id"]] == a["choice_name"], a["id"]
         assert choice_sentence(a["name"], a["choice_name"]) in text, a["id"]
@@ -235,7 +235,7 @@ def test_content_worked_example_text_comes_from_build_learn(doc, learn):
         for step in a["steps"]:
             assert step["text"] in text, (a["id"], step["title"])
     for c in learn["concepts"]:
-        if c["id"] in ("utility", "variance", "matching", "nash", "omega"):
+        if c["id"] in ("utility", "variance", "matching", "omega"):
             assert c["text"] in text, c["id"]
 
 
@@ -248,8 +248,6 @@ def test_content_building_block_examples_are_computed(doc):
     assert abs(v["total"] - (v["within"] + v["between"])) < 1e-9
     d = ex["delta"]                         # closed-form marginal
     assert abs(d["closed_form"] - d["brute_force"]) < 1e-6
-    n = ex["nash"]                          # unweighted Nash on rates = on totals
-    assert abs(n["sum_log_rates"] - n["sum_log_totals_minus_hours"]) < 1e-9
     o = ex["omega"]                         # omegas by hand = calibrate_omegas
     for k in ("omega_total", "omega_rate", "omega_util"):
         assert abs(o["by_hand"][k] - o["calibrated"][k]) <= 1e-9 * abs(o["calibrated"][k])

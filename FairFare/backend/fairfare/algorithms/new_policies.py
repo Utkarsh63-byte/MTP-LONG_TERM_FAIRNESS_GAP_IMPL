@@ -8,7 +8,6 @@ module registers them in :mod:`fairfare.algorithms.registry`.
 * ``nearest``         the closest free driver, request by request.
 * ``ours_hungarian``  FairFare's learned scores solved as one optimal matching
                       (learned values + KM matching, the DiDi KDD 2018 idea).
-* ``nash_hours``      hours-weighted Nash welfare on value per hour.
 
 Matchings reuse the research ``ltf.methods.classical._hungarian``. Pairs that
 may not be matched (infeasible, or not worth anything) get weight 0 there, so
@@ -22,8 +21,6 @@ import numpy as np
 from . import registry as R
 
 EPS = 1e-12
-MIN_HOURS_NASH = 0.5       # nash_hours: hours online so far count as at least 30 min
-KAPPA_SHARE = 0.10         # nash_hours: kappa = 10% of the fleet's mean value per hour
 
 
 def _empty() -> np.ndarray:
@@ -147,86 +144,6 @@ class NearestPolicy(_Rule):
 
 
 # --------------------------------------------------------------------------
-# nash_hours
-# --------------------------------------------------------------------------
-class NashHoursPolicy(_Rule):
-    """Hours-weighted Nash welfare on value per hour.
-
-    Welfare ``W = sum_j h_j * log(o_j / h_j + kappa)`` with ``o_j`` what driver
-    j earned so far, ``h_j`` hours online so far (at least 30 min) and
-    ``kappa`` 10% of the fleet's mean pay per hour. Giving driver j a trip
-    worth ``u`` raises W by
-
-        gain = h_j * log(1 + u / (o_j + kappa * h_j))
-
-    and each batch is solved as the matching with the largest total gain
-    (positive values only). For a small trip the gain is about
-    ``u / (o_j / h_j + kappa)``: the same trip helps a driver with a low pay
-    per hour the most, however many hours they work.
-
-    Why the ``h_j`` weights matter: without them, Nash welfare on rates equals
-    Nash welfare on totals, ``sum log(o_j / H_j) = sum log o_j - sum log H_j``
-    and the last sum does not depend on the dispatch. The gain then favours a
-    low *total*, the old rule's blind spot. The hours weights are what make it
-    hours-aware.
-
-    Earnings below zero count as zero, so the logarithm is always defined.
-    """
-
-    name = "Hours-weighted Nash welfare"
-    score_label = "gain in hours-weighted Nash welfare"
-
-    def _state(self, ctx):
-        cum = np.asarray(ctx.cum_utility, float)
-        hours = np.asarray(ctx.online_so_far, float) * self.slot_hours
-        on = hours > 0
-        earned = float(cum[on].sum())
-        if on.any() and earned > EPS:
-            mean_rate = earned / float(hours[on].sum())
-        else:   # no earnings yet: a typical positive trip value, as if earned in an hour
-            u = np.asarray(ctx.utility, float)
-            pos = u[ctx.feasible & (u > 0.0)]
-            mean_rate = float(pos.mean()) if len(pos) else 1.0
-        kappa = max(KAPPA_SHARE * mean_rate, EPS)
-        h = np.maximum(hours, MIN_HOURS_NASH)
-        o = np.maximum(cum, 0.0)
-        return o, h, kappa
-
-    @staticmethod
-    def _gain(o, h, kappa, u):
-        base = o + kappa * h
-        return h * np.log(np.maximum(1.0 + u / base, 1e-12))
-
-    def gains(self, ctx) -> tuple[np.ndarray, float]:
-        """(m, k) welfare gain of every pairing, and kappa."""
-        o, h, kappa = self._state(ctx)
-        gj = np.asarray(ctx.drv_idx)
-        u = np.asarray(ctx.utility, float)
-        return self._gain(o[gj][None, :], h[gj][None, :], kappa, u), kappa
-
-    def assign(self, ctx) -> np.ndarray:
-        if ctx.m == 0 or ctx.k == 0:
-            return _empty()
-        g, _ = self.gains(ctx)
-        u = np.asarray(ctx.utility, float)
-        return _as_pairs(_optimal_matching(g, ctx.feasible & (u > 0.0)))
-
-    def explain_candidates(self, ctx, row: int) -> list[dict]:
-        ci = np.flatnonzero(ctx.feasible[row])
-        if len(ci) == 0:
-            return []
-        o, h, kappa = self._state(ctx)
-        gj = np.asarray(ctx.drv_idx)[ci]
-        u = np.asarray(ctx.utility[row, ci], float)
-        gain = self._gain(o[gj], h[gj], kappa, u)
-        return self._rows(ctx, row, ci, gain, extra={
-            "earned_so_far": np.asarray(ctx.cum_utility, float)[gj],
-            "hours_so_far": h[gj], "rate_so_far": o[gj] / h[gj],
-            "kappa": np.full(len(ci), kappa),
-            "gain_without_hours": gain / h[gj]})
-
-
-# --------------------------------------------------------------------------
 # ours_hungarian
 # --------------------------------------------------------------------------
 def _momaql_class():
@@ -297,10 +214,6 @@ def _nearest(cfg, scenario, models_dir=None, allow_untrained=False):
     return NearestPolicy(cfg)
 
 
-def _nash_hours(cfg, scenario, models_dir=None, allow_untrained=False):
-    return NashHoursPolicy(cfg)
-
-
 def _ours_hungarian(cfg, scenario, models_dir=None, allow_untrained=False):
     agent = make_ours_hungarian(cfg, scenario.n_nodes)
     R.load_value_table(agent, "ours", models_dir, allow_untrained)
@@ -309,4 +222,3 @@ def _ours_hungarian(cfg, scenario, models_dir=None, allow_untrained=False):
 
 R.register("nearest", _nearest)
 R.register("ours_hungarian", _ours_hungarian)
-R.register("nash_hours", _nash_hours)

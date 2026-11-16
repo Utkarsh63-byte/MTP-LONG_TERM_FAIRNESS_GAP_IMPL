@@ -6,7 +6,7 @@ const { CONTROL_ACTIONS, SHAPES, STORIES } = contract;
 const sorted = (a) => [...a].sort();
 
 // The keys docs/CONTRACTS.md section 7 holds for place search, pay vs value, the
-// ten rules and (user test 3) the local-time start without demo switches.
+// nine rules and (user test 3) the local-time start without demo switches.
 describe('contract key lists', () => {
   test('Session: the suggested pickup, the pay share and the local time the session started at', () => {
     expect(SHAPES.Session).toEqual(expect.arrayContaining(['suggested_pickup', 'driver_share',

@@ -271,9 +271,9 @@ explain(policy, ctx, row) -> list[dict]   # feasible drivers for request `row`, 
 `registry` imports `fairfare.algorithms.new_policies` at the end if that module
 exists, so new rules register themselves.
 
-The app has exactly these ten rules (user test 3 dropped "Batch optimal matching" and
-"Max-min value per hour"; the optimal-matching helper `new_policies._optimal_matching`
-stays, used by `ours_hungarian` and `nash_hours`):
+The app has exactly these nine rules (user test 3 dropped "Batch optimal matching" and
+"Max-min value per hour", and "Hours-weighted Nash welfare" was dropped after it; the
+optimal-matching helper `new_policies._optimal_matching` stays, used by `ours_hungarian`):
 
 | id | name | family | model |
 |---|---|---|---|
@@ -286,7 +286,6 @@ stays, used by `ours_hungarian` and `nash_hours`):
 | `kang` | Old rule: Kang et al. 2024 (equal weekly totals) | paper | kang |
 | `ours` | FairFare (hours-aware fairness) | yours | ours |
 | `ours_hungarian` | FairFare + optimal matching | new | ours |
-| `nash_hours` | Hours-weighted Nash welfare | new | |
 
 ---
 
@@ -620,7 +619,7 @@ black/white, bold type, bottom sheets). Control room: dark full-screen
 dashboard. Colours: full-time blue `#3B82F6`, part-time orange `#F97316`,
 in-between violet `#8B5CF6`, FairFare accent green `#10B981`.
 
-User test 3: Home's *Choose the dispatch rule* is a radio list of the ten rules grouped
+User test 3: Home's *Choose the dispatch rule* is a radio list of the nine rules grouped
 by family (`role="radiogroup"`, label "Dispatch rule") beside a detail card
 (`data-testid="rule-detail"`): the rule's `short` text, gaps, `fair_means`, `matching`,
 and its offline-week numbers in the chosen city from `/api/results` (value-per-hour

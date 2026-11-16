@@ -16,12 +16,13 @@ from fairfare.algorithms import learn as L
 from fairfare.algorithms import registry as R
 
 CONTRACT_IDS = ["nearest", "greedy_eff", "greedy", "reassign", "laf", "brp",
-                "kang", "ours", "ours_hungarian", "nash_hours"]
+                "kang", "ours", "ours_hungarian"]
 ALGO_KEYS = {"id", "name", "family", "how", "formula", "strengths", "weaknesses", "paper",
              "choice", "choice_name", "steps", "verdict"}
 CONCEPT_IDS = {"pay_vs_value", "utility", "variance", "totals_vs_rate", "utilisation",
-               "omega", "value_table", "matching", "nash", "leakage"}
-DROPPED = ("hungarian", "maxmin_rate", "Batch optimal matching", "Max-min", "max-min")
+               "omega", "value_table", "matching", "leakage"}
+DROPPED = ("hungarian", "maxmin_rate", "Batch optimal matching", "Max-min", "max-min",
+           "nash_hours", "Nash")
 
 
 @pytest.fixture(scope="module")
@@ -95,7 +96,7 @@ def test_matching_concept_is_computed_and_names_the_rules_that_match(learn):
     # the 2 x 2 example: greedy takes the best single pair (₹100) then ₹10; the best total
     # is ₹80 + ₹70
     assert "total ₹110" in m["text"] and "total ₹150" in m["text"]
-    for rule in ("LAF", "FairFare + optimal matching", "Hours-weighted Nash welfare"):
+    for rule in ("LAF", "FairFare + optimal matching"):
         assert rule in m["text"], rule
 
 
@@ -198,19 +199,6 @@ def test_learn_shows_the_thesis_point(learn):
     assert "Suresh" in algos["kang"]["verdict"]
     assert ours["name"] in algos["ours"]["verdict"]
 
-
-def test_nash_concept_shows_why_hours_weights_matter(learn):
-    nash = next(c for c in learn["concepts"] if c["id"] == "nash")
-    assert "log" in nash["formula"]
-    algos = _by_id(learn)
-    rows = [r for s in algos["nash_hours"]["steps"] for r in s["rows"]
-            if "gain_without_hours" in r]
-    assert rows
-    best_weighted = max(rows, key=lambda r: r["score"])["driver_id"]
-    best_unweighted = max(rows, key=lambda r: r["gain_without_hours"])["driver_id"]
-    assert best_weighted == algos["nash_hours"]["choice"]
-    # without the hours weights the gain follows the weekly total instead
-    assert best_unweighted != best_weighted
 
 
 # --------------------------------------------------------------------------

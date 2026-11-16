@@ -58,7 +58,7 @@ BACKGROUND = [   # (group, hours, earned, busy hours, trips)
 ]
 
 ALGO_ORDER = ["nearest", "greedy_eff", "greedy", "reassign", "laf", "brp",
-              "kang", "ours", "ours_hungarian", "nash_hours"]
+              "kang", "ours", "ours_hungarian"]
 LEARNED = ("brp", "kang", "ours", "ours_hungarian")
 UNTRAINED_NOTE = "Future value is 0 in this toy because the table is untrained."
 
@@ -554,21 +554,6 @@ TEXT = {
                  "Order Dispatch in On-Demand Ride-Hailing Platforms: A Learning and "
                  "Planning Approach', KDD 2018.",
     },
-    "nash_hours": {
-        "how": "Maximises Nash welfare: the hours-weighted sum of the logarithm of every "
-               "driver's pay per hour. Because of the logarithm, the same trip adds more "
-               "welfare for a driver who earns less per hour. Each batch is solved as the "
-               "matching with the largest total welfare gain.",
-        "formula": "W = sum_j h_j * log(o_j / h_j + kappa);   gain_ij = h_j * log(1 + u_ij / "
-                   "(o_j + kappa * h_j));   kappa = 10% of the fleet's pay per hour",
-        "strengths": ["Balances value and fairness with no weights to tune.",
-                      "Hours-aware by construction.",
-                      "Scale-free: doubling every price does not change a choice."],
-        "weaknesses": ["No term for idle drivers (access).",
-                       "kappa is a smoothing choice.", "Myopic: no learned future."],
-        "paper": "Nash social welfare (M. Kaneko, K. Nakamura, 'The Nash Social Welfare "
-                 "Function', Econometrica, 1979); the hours weights are FairFare's variant.",
-    },
 }
 
 
@@ -577,7 +562,7 @@ TEXT = {
 # --------------------------------------------------------------------------
 def _matching_example(w: ToyWorld) -> dict:
     """Two requests, two drivers: the value-only greedy rule against the optimal
-    matching that FairFare + optimal matching and Nash welfare use, run for real."""
+    matching that FairFare + optimal matching uses, run for real."""
     from ltf.sim.env import SlotContext
 
     from .new_policies import _optimal_matching
@@ -958,53 +943,6 @@ def _steps_ours_hungarian(f, pol, rows, chosen, ex):
     return steps, _ours_verdict(f, "FairFare + optimal matching", chosen, rows)
 
 
-def _steps_nash(f, pol, rows, chosen, ex):
-    c = f.by_id[chosen]
-    r = _row_of(rows, chosen)
-    kappa = rows[0]["kappa"]
-    fl = f.fleet
-    inputs = []
-    for x in rows:
-        row = _base(f, x["driver_id"], chosen)
-        row.update({k: x[k] for k in ("hours_so_far", "earned_so_far", "rate_so_far",
-                                      "kappa")})
-        row["trip_value"] = x["utility"]
-        inputs.append(row)
-    calc = "; ".join(
-        f"{f.by_id[x['driver_id']]['name']}: {_num(x['hours_so_far'], 0)} x log(1 + "
-        f"{_num(x['utility'], 2)} / ({_num(x['earned_so_far'], 0)} + {_num(kappa, 2)} x "
-        f"{_num(x['hours_so_far'], 0)})) = {_num(x['score'])}" for x in rows)
-    unw = sorted(rows, key=lambda x: -x["gain_without_hours"])
-    best_unw = f.by_id[unw[0]["driver_id"]]
-    steps = [
-        _step("Inputs",
-              f"h = hours online so far, o = earned so far. kappa is 10% of the fleet's pay "
-              f"per hour so far (all earnings / all hours): 0.1 x {_rs(fl['fleet_rate'])}/h "
-              f"= {_rs(kappa)}/h.", inputs),
-        _step("Welfare gain of giving each driver the trip",
-              f"gain = h x log(1 + u / (o + kappa x h)). {calc}. For a small trip the gain "
-              f"is about u / (pay per hour + kappa), so pay per hour decides.",
-              _score_rows(f, rows, chosen, keys=("gain_without_hours", "rate_so_far",
-                                                 "hours_so_far", "earned_so_far"))),
-        _step("Why the hours weights matter",
-              f"Without the weight h the gain would be log(1 + u / (o + kappa x h)), which "
-              f"follows the weekly total: it would favour {best_unw['name']} ("
-              + _list([f"{f.by_id[x['driver_id']]['name']} {_num(x['gain_without_hours'])}"
-                       for x in unw]) + "). Nash welfare on pay per hour without weights is "
-              "the same as on weekly totals, because sum log(o / H) = sum log(o) - sum "
-              "log(H) and the hours do not depend on the dispatch."),
-        _step("Decision", f"{c['name']} adds the most welfare ({_num(r['score'])}) and gets "
-                          f"the ride."),
-    ]
-    second = rows[1] if len(rows) > 1 and rows[0]["driver_id"] == chosen else rows[0]
-    s = f.by_id[second["driver_id"]]
-    verdict = (f"Hours-weighted Nash welfare sends {c['name']}: the trip adds the most "
-               f"welfare for him ({_num(r['score'])} vs {_num(second['score'])} for "
-               f"{s['name']}) because he earns {_rate(c['rate'])} against {s['name']}'s "
-               f"{_rate(s['rate'])}.")
-    return steps, verdict
-
-
 STEPS = {
     "nearest": _steps_nearest,
     "greedy_eff": _steps_greedy_eff,
@@ -1015,7 +953,6 @@ STEPS = {
     "kang": lambda *a: _steps_learned_totals(*a, algo="kang"),
     "ours": _steps_ours,
     "ours_hungarian": _steps_ours_hungarian,
-    "nash_hours": _steps_nash,
 }
 
 
@@ -1038,11 +975,7 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
     var_tot_eq = float(np.var(tot_eq))
     var_rate_eq = float(np.var(rate_eq))
 
-    # Nash: logs of rates vs logs of totals over the toy fleet
     o, h = w.earned, w.hours
-    lhs = float(np.sum(np.log(o / h)))
-    rhs = float(np.sum(np.log(o)) - np.sum(np.log(h)))
-    nrows = {r["driver_id"]: r for r in results["nash_hours"]["rows"]}
 
     # the rules that solve each batch as one optimal matching (from the registry)
     matchers = [R.get_spec(a).name.split(" (")[0] for a in ALGO_ORDER
@@ -1152,22 +1085,6 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
                   f"earners); the other rules pick pairs greedily or request by request."),
          "formula": "max sum_ij u_ij * x_ij   with every request and every driver used at "
                     "most once"},
-        {"id": "nash", "title": "Nash welfare",
-         "text": (f"Nash welfare adds up the logarithm of each driver's outcome. The log "
-                  f"grows quickly at first and slowly later, so the same trip adds more "
-                  f"welfare for a driver who has less. FairFare's version uses pay per hour, "
-                  f"weighted by hours online. The weights matter: without them, Nash welfare "
-                  f"on pay per hour equals Nash welfare on totals, because sum log(o/H) = sum "
-                  f"log(o) - sum log(H) and the hours do not depend on the dispatch (toy "
-                  f"fleet: {_num(lhs, 4)} = {_num(rhs, 4)}). Unweighted, the trip would go to "
-                  f"the lower total ({sur['name']}: gain "
-                  f"{_num(nrows[sur['id']]['gain_without_hours'])} vs {ram['name']} "
-                  f"{_num(nrows[ram['id']]['gain_without_hours'])}); weighted, the gain is "
-                  f"about trip value / (pay per hour + kappa) and goes to the lower pay per "
-                  f"hour ({ram['name']} {_num(nrows[ram['id']]['score'])} vs {sur['name']} "
-                  f"{_num(nrows[sur['id']]['score'])})."),
-         "formula": ("W = sum_j h_j * log(o_j / h_j + kappa);   gain = h_j * log(1 + u / (o_j "
-                     "+ kappa * h_j)) ~ u / (o_j / h_j + kappa)")},
         {"id": "leakage", "title": "Why the dispatcher must not see test-week traffic",
          "text": (f"A dispatcher has to decide with what it could know at the time. FairFare "
                   f"keeps two sets of travel tables per city: the world's, from all trips "

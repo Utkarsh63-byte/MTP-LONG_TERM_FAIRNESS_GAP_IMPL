@@ -18,7 +18,7 @@ FAMILY = {
     "yours": "The thesis's method",
     "new": "New in FairFare",
 }
-WORDS = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
+WORDS = {9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
 
 
 def fair_means(algo_id: str) -> str:
@@ -47,7 +47,6 @@ def constants(S) -> dict:
     f, r = cfg.fairness, cfg.rl
     rp = ReassignPolicy(cfg)
     return {"budget": rp.budget, "passes": rp.max_passes,
-            "nash_h": NP.MIN_HOURS_NASH, "kappa": NP.KAPPA_SHARE,
             "lam": f.lambda_fair, "lam_w": f.lambda_within, "lam_b": f.lambda_between,
             "lam_nu": f.lambda_util, "gamma": r.gamma, "alpha": r.alpha,
             "eps0": r.epsilon_start, "eps1": r.epsilon_end, "eps_n": r.epsilon_decay_episodes,
@@ -138,12 +137,6 @@ def pseudo_code(algo: str, K: dict) -> list[str]:
             "X = Hungarian matching on S over the feasible pairs (pairs with S <= 0 dropped)",
             "for each pair of X: update the pay-per-hour and busy-share trackers",
             "uses FairFare's trained table (ours.npz); no training of its own"],
-        "nash_hours": [
-            f"h_j = max(hours online so far, {G['nash_h']} h);  o_j = max(earned so far, 0)",
-            f"kappa = {G['kappa']} * (all earnings / all hours of the drivers online so far)",
-            "gain_ij = h_j * log(1 + u_ij / (o_j + kappa * h_j))",
-            "X = Hungarian matching on gain over the feasible pairs with u_ij > 0",
-            "return the pairs of X"],
     }
     return P[algo]
 
@@ -218,8 +211,6 @@ def step_table(algo: str, rows: list[dict]) -> dict | None:
     labels = {k: COLS[k][0] for k in cols}
     if algo == "nearest":
         kinds["score"], labels["score"] = "num1", "Score (minus km)"
-    if algo == "nash_hours":
-        kinds["score"], labels["score"] = "dec3", "Score (welfare gain)"
     out = []
     for r in rows:
         out.append([_fmt(kinds[k], get[k](r) if k in get else r.get(k)) for k in cols]

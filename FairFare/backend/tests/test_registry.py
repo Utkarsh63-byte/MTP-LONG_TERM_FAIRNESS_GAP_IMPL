@@ -8,11 +8,11 @@ from fairfare.algorithms import registry as R
 from fairfare.sim import adapter as A
 
 RESEARCH_IDS = ["greedy_eff", "greedy", "reassign", "laf", "brp", "kang", "ours"]
-# the app's ten rules, in display order, with their families (user test 3)
-TEN_RULES = [("nearest", "apps"), ("greedy_eff", "apps"),
+# the app's nine rules, in display order, with their families
+APP_RULES = [("nearest", "apps"), ("greedy_eff", "apps"),
              ("greedy", "paper"), ("reassign", "paper"), ("laf", "paper"), ("brp", "paper"),
              ("kang", "paper"), ("ours", "yours"),
-             ("ours_hungarian", "new"), ("nash_hours", "new")]
+             ("ours_hungarian", "new")]
 
 
 @pytest.fixture(scope="module")
@@ -33,7 +33,7 @@ def test_registry_lists_every_contract_algorithm():
 
 def test_the_app_has_exactly_the_ten_rules_in_order():
     algos = R.list_algorithms()
-    assert [(a["id"], a["family"]) for a in algos] == TEN_RULES
+    assert [(a["id"], a["family"]) for a in algos] == APP_RULES
     assert all(a["available"] for a in algos)
     for gone in ("hungarian", "maxmin_rate"):
         with pytest.raises(KeyError):

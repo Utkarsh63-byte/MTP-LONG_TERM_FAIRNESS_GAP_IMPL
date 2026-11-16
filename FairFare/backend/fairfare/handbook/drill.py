@@ -21,7 +21,7 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
     ours_rows = {r["driver_id"]: r for st in ch["ours"]["steps"] for r in st["rows"]
                  if "score" in r}
     o_ram, o_sur, o_moh = ours_rows[ram["id"]], ours_rows[sur["id"]], ours_rows[moh["id"]]
-    D, M, N, U, T = E["delta"], E["matching"], E["nash"], E["utility"], E["td"]
+    D, M, U, T = E["delta"], E["matching"], E["utility"], E["td"]
     name = lambda a: S.algo(a)["name"]  # noqa: E731
     cities = [S.cities[c] for c in S.city_order]
     nyc = cities[0]
@@ -125,27 +125,12 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
          f"method maximises the total of the whole batch. In the 3 x 3 example greedy gets "
          f"{money(M['greedy_total'])} and the Hungarian method {money(M['scipy_total'])}. With "
          f"one request they agree. "
-         + join_and([short_name(name(a)) for a in ("reassign", "laf", "ours_hungarian",
-                                                   "nash_hours")])
+         + join_and([short_name(name(a)) for a in ("reassign", "laf", "ours_hungarian")])
          + " match each batch optimally; the rest pick greedily or request by request."),
         (f"Why is there a '{name('ours_hungarian')}'?",
          "FairFare picks pairs greedily inside a batch. Solving one optimal matching on "
          "FairFare's scores finds the best total score for the batch. The scores are fixed at "
          "the start of the batch, so it does not see two trips to the same group adding up."),
-        ("What is hours-weighted Nash welfare?",
-         "W = sum of h_j x log(o_j / h_j + kappa). Giving driver j a trip worth u adds about "
-         "u / (pay per hour + kappa), so the same trip counts most for a driver with a low pay "
-         "per hour."),
-        ("Why do the hours weights matter in Nash welfare?",
-         f"Without them, sum log(o / H) = sum log(o) - sum log(H), and the hours do not depend "
-         f"on the dispatch, so Nash on pay per hour is the same as Nash on weekly totals. In "
-         f"the toy fleet both sides are {N['lhs']:.4f}. Unweighted, the trip would go to "
-         f"{max(N['rows'], key=lambda r: r['d_rates'])['name']}; weighted it goes to "
-         f"{max(N['rows'], key=lambda r: r['gain'])['name']}."),
-        ("What is kappa for?",
-         f"It smooths the logarithm, so a driver who has earned almost nothing does not get an "
-         f"enormous gain. kappa is {pct(N['kappa_share'])} of the fleet's pay per hour so far, "
-         f"{per_hour(N['kappa'], decimals=2)} in the example."),
         ("Who gets the ride in the worked example?",
          who + (f" No rule sends {join_and(nobody)}." if nobody else "")),
         ("Why does the old rule send Suresh?" if ch["kang"]["choice_name"] == sur["name"] else
@@ -211,24 +196,6 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
                 f"the ratio pattern is the same ({ratio(ref_city, 'ours')} vs "
                 f"{ratio(ref_city, 'kang')}), but the value cost is larger "
                 f"({pct(1 - ref_city.value('ours', 'total_value') / ref_city.value('kang', 'total_value'), 1)})."))
-    three = [c for c in cities if c.groups_trusted and len(c.groups_trusted) >= 3
-             and "nash_hours" in c.rows and "kang" in c.rows
-             and c.value("nash_hours", "rate_between") > c.value("kang", "rate_between")]
-    if three:
-        from .content import _group_means  # local import: content imports this module
-
-        blr = max(three, key=lambda c: c.value("nash_hours", "rate_between"))
-        gm = _group_means(S, blr, "nash_hours")
-        if gm is not None:
-            qa.append((
-                f"Why is {short_name(name('nash_hours'))}'s between-group variance higher than "
-                f"the old rule's in {blr.name}, although its PT/FT ratio is "
-                f"{ratio(blr, 'nash_hours')}?",
-                f"The between-group variance uses all three groups, the ratio only two. Under "
-                f"Nash in {blr.name} full-timers average {per_hour(gm['ft'], blr.cur, 2)} and "
-                f"part-timers {per_hour(gm['pt'], blr.cur, 2)}, but the {gm['n'][2]} in-between "
-                f"drivers average {per_hour(gm['mid'], blr.cur, 2)}, so the variance is "
-                f"{btw(blr, 'nash_hours')} against {btw(blr, 'kang')} under the old rule."))
     synth = [c for c in cities if c.meta.get("kind") == "synthetic"]
     for c in synth:
         qa.append((f"Is {c.name} real data?",
@@ -302,8 +269,6 @@ def glossary(S, E: dict) -> list[tuple[str, str]]:
                             "repeat."),
         ("Hungarian method (Kuhn-Munkres)", "Exact solver for the assignment problem: the "
                                             "matching with the largest total."),
-        ("kappa", f"Smoothing in Nash welfare: {pct(E['nash']['kappa_share'])} of the fleet's "
-                  f"pay per hour so far."),
         ("lambda, lambda_w, lambda_b, lambda_nu", f"Weights of the fairness terms: totals "
                                                   f"{g(f.lambda_fair)}, within "
                                                   f"{g(f.lambda_within)}, between "
@@ -314,8 +279,6 @@ def glossary(S, E: dict) -> list[tuple[str, str]]:
                                "credited with the real (world) tables."),
         ("MOMAQL", "Multi-objective multi-agent Q-learning: the base paper's learned "
                    "dispatcher, a value table updated by TD learning."),
-        ("Nash welfare", "The sum of the logarithms of everyone's outcome; FairFare's "
-                         "version is weighted by hours."),
         ("Occupancy (k)", f"Slots a trip keeps the driver busy: ceil((pickup minutes + ride "
                           f"minutes) / {slot}), at least 1."),
         ("Offered load", "How busy the fleet would be if every request were served; the "

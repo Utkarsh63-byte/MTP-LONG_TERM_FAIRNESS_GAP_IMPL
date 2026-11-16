@@ -609,7 +609,7 @@ def test_pickup_distances_use_where_drivers_were_at_dispatch(make, rt, monkeypat
                                                    abs=0.006)
 
 
-@pytest.mark.parametrize("algo", ["nearest", "nash_hours", "ours_hungarian", "laf",
+@pytest.mark.parametrize("algo", ["nearest", "ours_hungarian", "laf",
                                   "reassign", "brp"])
 def test_every_rule_runs_live_with_plain_explanations(make, algo):
     eng = make(algo)

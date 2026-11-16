@@ -88,13 +88,6 @@ const TEXT = {
     weaknesses: ['Harder to explain one choice'],
     paper: 'Xu et al. 2018 idea, with this thesis\'s scores',
   },
-  nash_hours: {
-    how: 'Maximise the hours-weighted Nash welfare of pay per hour: a rupee counts more for a driver who earns little per hour. Without the hours weights it would be the same as Nash welfare on totals.',
-    formula: 'W = Σ_j h_j · log(o_j / h_j + κ);  gain = h_j · log(1 + u / (o_j + κ·h_j))',
-    strengths: ['A principled welfare view', 'Hours-aware'],
-    weaknesses: ['Can give up more value', 'κ needs a sensible scale'],
-    paper: 'Nash 1950; Kaneko and Nakamura 1979',
-  },
 };
 
 const CONCEPTS = [
@@ -117,11 +110,8 @@ const CONCEPTS = [
     text: 'Learned rules keep a table V(time, zone, state) of how much a driver standing there can still earn. Training replays weeks and nudges each entry toward the reward plus the discounted value of where the trip ends.',
     formula: 'V(s) ← V(s) + α·(r + γ^k·V(s′) − V(s))' },
   { id: 'matching', title: 'Greedy versus optimal matching',
-    text: 'Greedy takes the best pair, then the best of what is left. An optimal (Hungarian) matching solves the whole batch for the best total. REASSIGN, LAF, FairFare + optimal matching and Hours-weighted Nash welfare match each batch this way; the other rules pick greedily or request by request.',
+    text: 'Greedy takes the best pair, then the best of what is left. An optimal (Hungarian) matching solves the whole batch for the best total. REASSIGN, LAF and FairFare + optimal matching match each batch this way; the other rules pick greedily or request by request.',
     formula: 'max Σ score_ij  subject to one driver per request' },
-  { id: 'nash', title: 'Nash welfare',
-    text: 'Nash welfare maximises the sum of logs of what people get, so a rupee to someone with little counts more than a rupee to someone with a lot. Weighting by hours makes it hours-aware.',
-    formula: 'W = Σ_j h_j·log(o_j / h_j + κ)' },
   { id: 'leakage', title: 'No peeking at the test week',
     text: 'The dispatcher\'s travel tables come only from trips before the test week, while the world that scores outcomes uses all trips. Otherwise the dispatcher would know tomorrow\'s traffic and look better than it could be.',
     formula: 'dispatcher: tables(trips before test week);  world: tables(all trips)' },

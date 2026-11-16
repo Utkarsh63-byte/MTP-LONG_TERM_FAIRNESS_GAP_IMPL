@@ -160,7 +160,7 @@ def test_city_geo(client):
 def test_algorithms(client):
     algos = client.get("/api/algorithms?city=tiny").json()
     assert all(set(a) == ALGO_KEYS for a in algos)
-    assert len(algos) == 10
+    assert len(algos) == 9
     by = {a["id"]: a for a in algos}
     assert by["ours"]["trained"] is True and by["kang"]["trained"] is True
     bare = {a["id"]: a for a in client.get("/api/algorithms?city=bare").json()}

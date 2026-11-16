@@ -53,8 +53,7 @@ WEEKDAYS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturd
 SHORT_ALGO = {"ours": "FairFare", "kang": "The old rule", "nearest": "The nearest-driver rule",
               "greedy_eff": "The value-only greedy rule",
               "greedy": "The paper's greedy rule", "brp": "Balance Ride-Pooling",
-              "ours_hungarian": "FairFare with optimal matching",
-              "nash_hours": "The Nash-welfare rule"}
+              "ours_hungarian": "FairFare with optimal matching"}
 
 # event priorities at equal times
 P_ARRIVAL, P_DROPOFF, P_SLOT, P_DISPATCH, P_PICKUP, P_EXPIRY, P_HISTORY = range(7)
@@ -1502,9 +1501,6 @@ class LiveEngine:
             if algo_id == "nearest":
                 return (f"{lead} because {me} is closer to the pickup ({km_c:.1f} km "
                         f"against {km_r:.1f} km).")
-            if algo_id == "nash_hours":
-                return (f"{lead} because the trip adds more hours-weighted Nash welfare with "
-                        f"{me} ({c['score']:.3f} against {r['score']:.3f}).")
         gains = {"value": c["value"] - r["value"],
                  "pay": r["pay_penalty"] - c["pay_penalty"],
                  "access": r["access_penalty"] - c["access_penalty"],

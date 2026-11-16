@@ -34,11 +34,11 @@ describe('Home', () => {
     expect(screen.getAllByRole('link', { name: /results/i }).length).toBeGreaterThan(0);
   });
 
-  test('the rule chooser: ten rules in four families, one selected, with a card that explains it', async () => {
+  test('the rule chooser: nine rules in four families, one selected, with a card that explains it', async () => {
     renderApp(<Home />);
     const group = await screen.findByRole('radiogroup', { name: 'Dispatch rule' });
     const options = within(group).getAllByRole('radio');
-    expect(options).toHaveLength(10);
+    expect(options).toHaveLength(9);
     for (const fam of ['Used by apps', 'From papers', 'FairFare (the thesis)', 'New extensions']) {
       expect(within(group).getByText(fam)).toBeInTheDocument();
     }
@@ -69,9 +69,9 @@ describe('Home', () => {
     const start = vi.spyOn(backend, 'startSession');
     renderApp(<Home />, { backend });
     const group = await screen.findByRole('radiogroup', { name: 'Dispatch rule' });
-    fireEvent.click(within(group).getByRole('radio', { name: /Hours-weighted Nash welfare/ }));
+    fireEvent.click(within(group).getByRole('radio', { name: /FairFare \+ optimal matching/ }));
     fireEvent.click(screen.getByRole('button', { name: /start live demo/i }));
-    await waitFor(() => expect(start).toHaveBeenCalledWith({ city: 'bengaluru', algorithm: 'nash_hours' }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ city: 'bengaluru', algorithm: 'ours_hungarian' }));
   });
 
   test("the live session says it started at the city's local time and which day of data it replays", async () => {

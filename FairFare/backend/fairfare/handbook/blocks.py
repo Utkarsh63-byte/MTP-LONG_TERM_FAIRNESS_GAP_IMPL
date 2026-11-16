@@ -187,7 +187,7 @@ def compute_examples(S) -> dict:
     pol = R.make_policy("greedy_eff", w.cfg, w.scenario)
     pol.reset(w.scenario)
     # greedy: the registry's value-only rule; optimal: the matching helper behind
-    # FairFare + optimal matching and Hours-weighted Nash welfare
+    # FairFare + optimal matching
     pol_pairs = {
         "greedy_eff": sorted((int(a), int(b)) for a, b in pol.assign(copy.deepcopy(ctx))),
         "optimal": sorted((int(a), int(b)) for a, b in NP._optimal_matching(u3, ctx.feasible)),
@@ -214,26 +214,6 @@ def compute_examples(S) -> dict:
                      "requests": ["Request A", "Request B", "Request C"],
                      "drivers": ["Driver 1", "Driver 2", "Driver 3"]}
 
-    # -- Nash -------------------------------------------------------------------
-    _, nrows, nchoice = LM.run_rule("nash_hours", w)
-    nb = _by_id(nrows)
-    kappa = float(nrows[0]["kappa"])
-    nash = []
-    for c in cand:
-        r = nb[c["id"]]
-        oo, h, u = float(r["earned_so_far"]), float(r["hours_so_far"]), float(r["utility"])
-        nash.append({"name": c["name"], "group_name": c["group_name"], "o": oo, "h": h,
-                     "rate": oo / h, "u": u,
-                     "d_rates": math.log((oo + u) / h) - math.log(oo / h),
-                     "d_totals": math.log(oo + u) - math.log(oo),
-                     "gain": float(r["score"]), "gain_no_h": float(r["gain_without_hours"]),
-                     "approx": u / (oo / h + kappa), "chosen": c["id"] == nchoice})
-    E["nash"] = {"rows": nash, "kappa": kappa, "kappa_share": float(NP.KAPPA_SHARE),
-                 "fleet_rate": float(sit["fleet"]["fleet_rate"]),
-                 "lhs": float(np.sum(np.log(w.earned / w.hours))),
-                 "rhs": float(np.sum(np.log(w.earned)) - np.sum(np.log(w.hours))),
-                 "n": int(w.n)}
-
     E["meta"] = {
         "matching": {"greedy_total": E["matching"]["greedy_total"],
                      "optimal_total": float(sum(u3[q] for q in pol_pairs["optimal"])),
@@ -241,8 +221,6 @@ def compute_examples(S) -> dict:
                      "all_totals": [t for _, t in perms]},
         "variance": {"total": float(tot), "within": float(win), "between": float(btw)},
         "delta": {"closed_form": float(closed), "brute_force": float(after - before)},
-        "nash": {"sum_log_rates": E["nash"]["lhs"],
-                 "sum_log_totals_minus_hours": E["nash"]["rhs"]},
         "omega": {"by_hand": dict(by_hand), "calibrated": dict(E["omega"]["calibrated"])},
     }
     return E
@@ -572,7 +550,7 @@ def write(doc: Doc, S, E: dict) -> None:
     doc.p(f"scipy.optimize.linear_sum_assignment(u, maximize=True) returns "
           f"{_pairs_text(M['scipy_pairs'], M)} with total {money(M['scipy_total'])}, the best of "
           f"the {len(rows)}. FairFare's own matching code (the one behind "
-          f"{S.algo('ours_hungarian')['name']} and {S.algo('nash_hours')['name']}) returns the "
+          f"{S.algo('ours_hungarian')['name']}) returns the "
           f"same pairs, and {S.algo('greedy_eff')['name']} (greedy_eff) gets greedy's "
           f"{money(M['greedy_total'])}, {pct(1 - M['greedy_total'] / M['scipy_total'])} less.")
     i0, j0 = M["order"][0]
@@ -596,48 +574,3 @@ def write(doc: Doc, S, E: dict) -> None:
         "With one request the two always agree.",
     ])
 
-    # 2.7 Nash ------------------------------------------------------------------------
-    N = E["nash"]
-    doc.h2("2.7 Hours-weighted Nash welfare", toc=True)
-    doc.p(concept["nash"]["text"])
-    doc.formula(concept["nash"]["formula"])
-    doc.p(f"kappa is {pct(N['kappa_share'])} of the fleet's pay per hour so far: "
-          f"{g(N['kappa_share'])} x {per_hour(N['fleet_rate'], decimals=2)} = "
-          f"{per_hour(N['kappa'], decimals=2)}. The table scores the same trip three ways:")
-    doc.table(["Driver", "Hours h", "Earned o", "Pay per hour", "Value u",
-               "No weights, on rates", "No weights, on totals", "No weights, with kappa",
-               "Hours-weighted gain"],
-              [[r["name"], hrs(r["h"]), money(r["o"]), per_hour(r["rate"]), money(r["u"]),
-                fixed(r["d_rates"], 4), fixed(r["d_totals"], 4), fixed(r["gain_no_h"], 4),
-                fixed(r["gain"], 3)] for r in N["rows"]],
-              widths=[1.1, 0.8, 1, 1, 0.9, 1.2, 1.2, 1.2, 1.2],
-              highlight=[i for i, r in enumerate(N["rows"]) if r["chosen"]], small=True,
-              note="On rates: log((o + u) / h) - log(o / h). On totals: log(o + u) - log(o). With "
-                   "kappa: log(1 + u / (o + kappa x h)), the Learn text's unweighted gain. "
-                   "Hours-weighted: h times that, the rule's score.")
-    unw = max(N["rows"], key=lambda r: r["d_rates"])
-    unk = max(N["rows"], key=lambda r: r["gain_no_h"])
-    wtd = max(N["rows"], key=lambda r: r["gain"])
-    others = [r for r in N["rows"] if r is not wtd]
-    second = max(others, key=lambda r: r["gain"])
-    doc.p(f"The first two unweighted columns are identical, because log((o + u) / H) - "
-          f"log(o / H) = log(1 + u / o) whatever H is. They follow the weekly total and would "
-          f"favour {unw['name']}; "
-          + ("adding kappa (third column) does not change that. " if unk is unw else
-             f"adding kappa (third column) moves it to {unk['name']}. ")
-          + f"The "
-          f"hours-weighted gain is h times the third column, about u / (pay per hour + kappa), "
-          f"and favours {wtd['name']}: {wtd['u']:.2f} / ({wtd['rate']:.0f} + {N['kappa']:.2f}) "
-          f"= {wtd['approx']:.3f} against {second['name']}'s {second['u']:.2f} / "
-          f"({second['rate']:.0f} + {N['kappa']:.2f}) = {second['approx']:.3f}.")
-    doc.p(f"Check on the whole toy fleet of {N['n']}: sum log(o / H) = {N['lhs']:.4f} and "
-          f"sum log(o) - sum log(H) = {N['rhs']:.4f}. The hours do not depend on the dispatch, so "
-          f"maximising the unweighted sum is the same as maximising sum log(o), Nash welfare on "
-          f"weekly totals.")
-    doc.box("Remember", [
-        "W = sum of h x log(pay per hour + kappa); a trip's gain is about u / (pay per hour + "
-        "kappa).",
-        "Without the h weights, Nash on pay per hour equals Nash on weekly totals: the old "
-        "rule's blind spot.",
-        "No weights to tune, but no term for idle drivers and no view of the future.",
-    ])

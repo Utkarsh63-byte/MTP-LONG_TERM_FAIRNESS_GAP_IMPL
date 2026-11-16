@@ -12,8 +12,7 @@
   "brp",
   "kang",
   "ours",
-  "ours_hungarian",
-  "nash_hours"
+  "ours_hungarian"
  ],
  "skipped": {},
  "fleet": "base fleet, no demo personas",
@@ -28,8 +27,7 @@
   "brp": 0.33,
   "kang": 0.31,
   "ours": 0.39,
-  "ours_hungarian": 0.32,
-  "nash_hours": 0.19
+  "ours_hungarian": 0.32
  },
  "notes": [
   "Full test week 2024-02-26 to 2024-03-03: 200 drivers, 2,706 requests (sample rate 0.0191, offered load 0.61).",

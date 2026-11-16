@@ -242,7 +242,7 @@ def _problem(doc: Doc, S, E: dict) -> None:
     nobody = [c["name"] for c in sit["candidates"] if c["name"] not in by]
     doc.p(join_and(parts) + "." + (f" No rule sends {join_and(nobody)}." if nobody else ""))
     tot_val = {ch[a] for a in VALUE_RULES + TOTALS_RULES}
-    rate = {ch[a] for a in ("ours", "ours_hungarian", "nash_hours")}
+    rate = {ch[a] for a in ("ours", "ours_hungarian")}
     if len(tot_val) == 1 and len(rate) == 1 and tot_val != rate:
         x, y = next(iter(tot_val)), next(iter(rate))
         doc.p(f"That split is the thesis in one picture. Every rule that only chases value, or "
@@ -396,7 +396,7 @@ def _results(doc: Doc, S) -> None:
             "have a large between-group variance if the in-between drivers are far from both.")
     rows = []
     for c in cities:
-        for algo in ("kang", "ours", "nash_hours"):
+        for algo in ("kang", "ours"):
             gm = _group_means(S, c, algo) if algo in c.rows else None
             if gm is None:
                 continue
@@ -417,12 +417,6 @@ def _results(doc: Doc, S) -> None:
                        f"The in-between average follows from the overall, full-time and "
                        f"part-time averages in methods.csv; with it the between-group variance "
                        f"comes out exactly as in methods.csv.")
-        blr = [r for r in rows if r[1] == short_name(S.algo("nash_hours")["name"])]
-        if blr:
-            r = max(blr, key=lambda r: float(r[6].replace(",", "")))
-            doc.p(f"For example, under {r[1]} in {r[0]} full-timers average {r[2]} and "
-                  f"part-timers {r[3]} (ratio {r[5]}), but in-between drivers average {r[4]}, "
-                  f"so the between-group variance is {r[6]}.")
 
     # the thesis's own numbers
     ref_city = next((c for c in cities if c.summary.get("research_reference")), None)
@@ -499,19 +493,6 @@ def _takeaways(S, cities) -> list[str]:
     out.append("Without any fairness term the gap depends on the city: the value-only rules ("
                + join_and([short_name(name(a)) for a in VALUE_RULES]) + ") give ratios of "
                + join_and([f"{_rng(v, r2)} in {k}" for k, v in vv.items()]) + ".")
-    if all("nash_hours" in c.rows for c in cities):
-        rn = [c.value("nash_hours", "rate_ratio") for c in cities]
-        sn = [c.value("nash_hours", "total_value") / c.best("total_value") for c in cities]
-        line = (f"{name('nash_hours')} has no learned table and no fairness weights to tune. Its "
-                f"ratios are {join_and([f'{x:.2f}' for x in rn])} and it keeps "
-                f"{join_and([pct(x, 1) for x in sn])} of the highest total value.")
-        worse = [c for c in cities if "kang" in c.rows
-                 and c.value("nash_hours", "rate_between") > c.value("kang", "rate_between")]
-        if worse:
-            line += (f" But its between-group variance is higher than the old rule's in "
-                     f"{join_and([c.name for c in worse])}, because of the in-between drivers "
-                     f"(section {_reading_no(cities)}).")
-        out.append(line)
     if all("ours_hungarian" in c.rows and "ours" in c.rows for c in cities):
         d = [c.value("ours_hungarian", "total_value") / c.value("ours", "total_value") - 1
              for c in cities]

@@ -1,6 +1,6 @@
 """Phase 2 - new allocation rules (docs/specs/algorithms.md, section 1).
 
-nearest, ours_hungarian, nash_hours: registered, run in the research
+nearest, ours_hungarian: registered, run in the research
 Environment, propose only feasible one-to-one pairs, and their explanations add
 up. The shared optimal-matching helper is checked against scipy and greedy.
 """
@@ -15,7 +15,7 @@ from fairfare.algorithms import new_policies as NP
 from fairfare.algorithms import registry as R
 from fairfare.sim import adapter as A
 
-NEW_IDS = ["nearest", "ours_hungarian", "nash_hours"]
+NEW_IDS = ["nearest", "ours_hungarian"]
 PARTS = ("driver_col", "driver_id", "value", "pay_penalty", "pay_within", "pay_between",
          "access_penalty", "future", "score", "occupancy_slots", "group")
 
@@ -121,7 +121,7 @@ def test_new_rules_are_registered_and_available():
     for i in NEW_IDS:
         assert algos[i]["available"], i
     assert algos["ours_hungarian"]["model"] == "ours"
-    assert algos["nearest"]["family"] == "apps" and algos["nash_hours"]["family"] == "new"
+    assert algos["nearest"]["family"] == "apps" and algos["ours_hungarian"]["family"] == "new"
 
 
 @pytest.mark.parametrize("algo", NEW_IDS)
@@ -211,7 +211,7 @@ def test_nearest_breaks_distance_ties_by_value_and_serves_in_arrival_order(world
 
 
 # --------------------------------------------------------------------------
-# the shared optimal matching (used by ours_hungarian and nash_hours)
+# the shared optimal matching (used by ours_hungarian)
 # --------------------------------------------------------------------------
 def best_total(w, allowed):
     """Independent oracle: scipy's assignment solver on the allowed positive pairs."""
@@ -332,62 +332,7 @@ def test_ours_hungarian_scores_at_least_as_much_as_sequential_momaql(world):
     assert strictly_better > 0
 
 
-# --------------------------------------------------------------------------
-# nash_hours
-# --------------------------------------------------------------------------
-def test_nash_hours_prefers_the_lower_rate_driver(world):
-    sc = toy_scenario(world.cfg, 3)
-    pol = R.make_policy("nash_hours", world.cfg, sc)
-    pol.reset(sc)
-    u = np.array([[50.0, 50.0]])
-    # equal hours: driver 1 has earned less, so a lower rate
-    ctx = make_ctx(u, cum=[2000.0, 800.0, 1000.0], online_so_far=[240, 240, 240], n=3)
-    assert pol.assign(ctx).tolist() == [[0, 1]]
-    # Ramesh-like driver 0: 40 h, 4000 (100/h); Suresh-like driver 1: 10 h, 2000 (200/h).
-    # Driver 0 has the larger total but the lower rate, and wins.
-    ctx = make_ctx(u, cum=[4000.0, 2000.0, 3000.0], online_so_far=[480, 120, 300], n=3)
-    assert pol.assign(ctx).tolist() == [[0, 0]]
-    rows = R.explain(pol, ctx, 0)
-    assert rows[0]["driver_col"] == 0
-    assert rows[0]["rate_so_far"] == pytest.approx(100.0)
-    assert rows[1]["rate_so_far"] == pytest.approx(200.0)
-
-
-def test_nash_hours_maximises_value_when_rates_are_equal(world):
-    sc = toy_scenario(world.cfg, 6)
-    pol = R.make_policy("nash_hours", world.cfg, sc)
-    pol.reset(sc)
-    # every driver earns 100 per hour, over different hours
-    slots = np.array([480, 120, 240, 96, 600, 360])
-    cum = 100.0 * slots / 12.0
-    ctx = make_ctx(np.array([[10.0, 30.0, 20.0, 5.0]]), drv_idx=[0, 1, 2, 3],
-                   cum=cum, online_so_far=slots, n=6)
-    assert pol.assign(ctx).tolist() == [[0, 1]]
-    rng = np.random.default_rng(2)
-    for _ in range(50):
-        m, k = int(rng.integers(1, 5)), int(rng.integers(1, 7))
-        u = rng.uniform(1.0, 20.0, (m, k))
-        feas = rng.random((m, k)) < 0.7
-        ctx = make_ctx(u, feas, drv_idx=np.arange(k), cum=cum, online_so_far=slots, n=6)
-        pn = pol.assign(ctx)
-        check_pairs(ctx, pn)
-        assert total(u, pn) >= best_total(u, feas) * (1 - 1e-3) - 1e-9
-
-
-def test_nash_hours_never_assigns_non_positive_value(world):
-    sc = toy_scenario(world.cfg, 3)
-    pol = R.make_policy("nash_hours", world.cfg, sc)
-    pol.reset(sc)
-    ctx = make_ctx(np.array([[-3.0, 0.0, -1.0]]), cum=[0.0, 0.0, 0.0])
-    assert len(pol.assign(ctx)) == 0
-    # negative earnings so far stay finite
-    ctx = make_ctx(np.array([[4.0, 2.0]]), cum=[-50.0, 10.0, 0.0], n=3)
-    pairs = pol.assign(ctx)
-    assert pairs.tolist() == [[0, 0]]
-    assert all(np.isfinite(r["score"]) for r in R.explain(pol, ctx, 0))
-
-
-def test_the_two_dropped_rules_are_gone_from_the_module():
+def test_the_dropped_rules_are_gone_from_the_module():
     for name in ("HungarianPolicy", "MaxMinRatePolicy", "VALUE_BUDGET", "OUT_OF_BUDGET",
-                 "MIN_HOURS_RATE"):
+                 "MIN_HOURS_RATE", "NashHoursPolicy", "KAPPA_SHARE", "MIN_HOURS_NASH"):
         assert not hasattr(NP, name), name

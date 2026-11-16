@@ -99,10 +99,6 @@ _declare("ours", "FairFare (hours-aware fairness)", "yours",
 _declare("ours_hungarian", "FairFare + optimal matching", "new",
          "FairFare's scores, solved as one optimal matching per batch.",
          PER_HOUR, OPTIMAL, gaps=("1a", "1b", "2"), model="ours")
-_declare("nash_hours", "Hours-weighted Nash welfare", "new",
-         "Maximises the hours-weighted sum of log value per hour: drivers with the "
-         "least value per hour gain the most.",
-         "hours-weighted Nash welfare on value per hour", OPTIMAL, gaps=("1b",))
 
 
 # --------------------------------------------------------------------------

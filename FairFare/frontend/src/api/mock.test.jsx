@@ -86,9 +86,9 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     const algos = await backend.algorithms(city.id);
     for (const a of algos) expectShape(a, 'Algorithm');
     const ids = algos.map((a) => a.id);
-    // the app's ten rules, in display order (user test 3)
+    // the app's nine rules, in display order
     expect(ids).toEqual(['nearest', 'greedy_eff', 'greedy', 'reassign', 'laf', 'brp',
-      'kang', 'ours', 'ours_hungarian', 'nash_hours']);
+      'kang', 'ours', 'ours_hungarian']);
     for (const a of algos) {
       expect(typeof a.fair_means).toBe('string');
       expect(a.fair_means.length).toBeGreaterThan(0);
@@ -283,7 +283,7 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     const s = await backend.session();
     const res = await backend.results(s.city);
     expectShape(res, 'Results');
-    expect(res.rows.length).toBe(10);
+    expect(res.rows.length).toBe(9);
     for (const r of res.rows) {
       expectShape(r, 'ResultRow');
       expect(Number.isInteger(r.idle)).toBe(true);
@@ -298,7 +298,7 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     expectShape(learn, 'Learn');
     expect(learn.concepts.length).toBeGreaterThanOrEqual(6);
     for (const c of learn.concepts) expectShape(c, 'Concept');
-    expect(learn.algorithms).toHaveLength(10);
+    expect(learn.algorithms).toHaveLength(9);
     expect(learn.concepts.map((c) => c.id)).not.toContain('maxmin');
     for (const a of learn.algorithms) {
       expectShape(a, 'LearnAlgorithm');

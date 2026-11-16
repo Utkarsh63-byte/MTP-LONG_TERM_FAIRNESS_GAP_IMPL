@@ -84,15 +84,15 @@ Two things worth knowing before presenting outside New York:
   rates Ramesh's home zone, Near North Side, very highly, so moving him often does
   not pay off. In three test starts (Sunday 11:00, Wednesday 08:30, Friday 18:00) he
   had 7 to 22 trips in his first 40 hours, against 20 to 36 in New York. Offline, 3 of the 164 drivers with
-  20+ hours earn under 10% of the fleet's value per hour under FairFare
-  (hours-weighted Nash: 0); the group ratio is still 1.00. This comes from the
+  20+ hours earn under 10% of the fleet's value per hour under FairFare; the group
+  ratio is still 1.00. This comes from the
   research method's weak within-group weight, not from the app.
 * **Bengaluru** (synthetic): evening jams make evening hours worth less, so
   part-timers can be behind early in the week (PT/FT 0.71 under FairFare on the
   offline week's Friday evening, 0.82 to 1.07 at the same three test starts) and
   catch up by Sunday (1.03).
 
-## Results (offline week, 10 rules, `data/results/`)
+## Results (offline week, 9 rules, `data/results/`)
 
 PT / FT value per hour at the end of the test week (1.00 = equal):
 
@@ -103,15 +103,14 @@ PT / FT value per hour at the end of the test week (1.00 = equal):
 | Bengaluru (synthetic) | 1.25 | 1.03 | 19.6% |
 
 The dispatcher only sees travel tables built from trips before the test week;
-outcomes use tables from every trip. All 10 rules, with between-group variance,
+outcomes use tables from every trip. All 9 rules, with between-group variance,
 take-home pay ratios, service rate and more, are on the **Results** page and in the
 handbook. FairFare does not serve more riders: its service rate is a little below
 the old rule's (New York 62.5% against 65.0%).
 
-The ten rules: *used by apps* (Nearest driver, Greedy value only), *from papers*
+The nine rules: *used by apps* (Nearest driver, Greedy value only), *from papers*
 (Greedy with the paper's fairness, REASSIGN, LAF, Balance Ride-Pooling, Kang et al.),
-*the thesis* (FairFare), *new extensions* (FairFare + optimal matching,
-Hours-weighted Nash welfare).
+*the thesis* (FairFare), *new extension* (FairFare + optimal matching).
 
 ## Algorithm handbook
 
