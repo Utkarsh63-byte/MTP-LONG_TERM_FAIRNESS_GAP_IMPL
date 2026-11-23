@@ -79,8 +79,14 @@ def make_bench(city: str, log=None) -> Bench:
 
 
 # --------------------------------------------------------------------------
-def dispatcher(bench: Bench, spec: dict, sc):
-    """Build the dispatcher of a spec. Returns (policy, hooks)."""
+FLOOR = 1e-6       # x U: the score floor of "no refusal" dispatchers
+
+
+def dispatcher(bench: Bench, spec: dict, sc, rider_value=None):
+    """Build the dispatcher of a spec. Returns (policy, hooks, prices).
+
+    ``rider_value``: a (learning) ``riders.RiderValue`` to use instead of the
+    trained one named by ``spec["rider_value"]`` (training uses this)."""
     from ..algorithms.new_policies import make_ours_hungarian
     rt = bench.rt
     algo = spec.get("algo", "ours")
@@ -107,10 +113,67 @@ def dispatcher(bench: Bench, spec: dict, sc):
     terms = None
     if spec.get("beta") or prices is not None:
         terms = LP.RiderTerms(bench.U, beta=spec.get("beta", 0.0), kappa=spec.get("kappa", 0.0),
-                              prices=prices)
-    if terms is not None or "fw" in spec:
-        pol = LP.rider_aware(pol, terms, in_reward=False, future_weight=spec.get("fw", 1.0))
+                              prices=prices, hard_last=spec.get("hard_last", False))
+    if spec.get("rider_value") is not None:
+        terms = rider_value if rider_value is not None else \
+            bench.tables[rider_value_key(spec["rider_value"])].frozen()
+    floor = FLOOR * bench.U if spec.get("floor") else None
+    if terms is not None or "fw" in spec or floor is not None:
+        pol = LP.rider_aware(pol, terms, in_reward=False, future_weight=spec.get("fw", 1.0),
+                             floor=floor)
     return pol, hooks, prices
+
+
+# --------------------------------------------------------------------------
+# rider-side learned value (riders.RiderValue), training weeks only
+# --------------------------------------------------------------------------
+R_BASE = {"algo": "ours", "fw": 0.0, "match": "optimal", "floor": True}
+
+
+def rider_value_key(lam: float) -> str:
+    return f"rider_value_l{lam:g}"
+
+
+def train_rider_values(bench: Bench, log, lams=(1.0,), episodes: int = 30, patience: int = 3):
+    """TD-learn W on the training week and the forecast week, on-policy: the
+    dispatcher uses the table while it learns (bonus lam * U * (1 - W)).
+    Cached in data/lab/tables."""
+    from ..training import training_scenarios
+    from . import riders as RV
+    rt = bench.rt
+    tdir = OUT / "tables"
+    tdir.mkdir(parents=True, exist_ok=True)
+    weeks = None
+    for lam in lams:
+        key = rider_value_key(lam)
+        f = tdir / f"{bench.city}_{key}.npz"
+        if f.exists():
+            bench.tables[key] = RV.RiderValue.load(f)
+            continue
+        if weeks is None:
+            real, synth = training_scenarios(rt.bundle, rt.cfg, rt.scenario,
+                                             rt.scenario.requests.sample_rate)
+            weeks = [real, synth]
+        rv = RV.RiderValue(48, rt.n_nodes, patience, lam=lam * bench.U, learn=True)
+        spec = {"name": "R (training)", "patience": patience, "rider_value": lam, **R_BASE}
+        t0 = time.perf_counter()
+        for ep in range(episodes):
+            served = []
+            for w in weeks:
+                pol, hooks, _ = dispatcher(bench, spec, w, rider_value=rv)
+                res = E.run_lab(w, pol, None, patience=patience, hooks=[*hooks, rv])
+                served.append(M.row(res, w, rt.cfg)["served_pct"])
+            n, err = rv.take_stats()
+            if (ep + 1) % 5 == 0 or ep == 0:
+                log(f"{bench.city}: rider value lam {lam:g} episode {ep + 1}/{episodes}: "
+                    f"served {served[0]:.1f}% / {served[1]:.1f}% (training / forecast week), "
+                    f"{n} TD updates, mean |TD error| {err:.3f}")
+        rv.finalize()
+        rv.save(f)
+        bench.tables[key] = rv
+        log(f"{bench.city}: trained rider value lam {lam:g} in {time.perf_counter() - t0:.0f}s, "
+            f"{int((rv.N > 0).sum())}/{rv.N.size} states seen")
+    return bench
 
 
 # --------------------------------------------------------------------------
@@ -196,7 +259,7 @@ def run_one(bench: Bench, spec: dict, seed: int) -> dict:
         pass
     t0 = time.perf_counter()
     res = E.run_lab(sc, pol, du, patience=spec.get("patience", 0), world=world, mover=mover,
-                    seed=SEED_BASE + seed, hooks=hooks)
+                    seed=SEED_BASE + seed, hooks=hooks, reach_growth=spec.get("reach"))
     row = M.row(res, sc, bench.rt.cfg, low_zones=bench.low_zones)
     row.update({"city": bench.city, "seed": int(seed), "spec": spec["name"],
                 "seconds": round(time.perf_counter() - t0, 2)})
@@ -409,12 +472,46 @@ def e8_specs():
     """Never refuse a rider with a driver in reach (beta -> infinity) against beta 0.5."""
     hard = {**BEST["B"], "beta": 1e6, "kappa": 0.0}
     return [{"name": f"B P{P}", "algo": "ours", "patience": P, **BEST["B"]} for P in (0, 3)] + \
-        [{"name": f"B hard P{P}", "algo": "ours", "patience": P, **hard} for P in (0, 3)]
+        [{"name": f"B hard P{P}", "algo": "ours", "patience": P, **hard} for P in (0, 3)] + \
+        [{"name": "B hard at last chance P3", "algo": "ours", "patience": 3, **BEST["B"],
+          "hard_last": True}]
+
+
+R_LAMS = (1.0, 0.5, 2.0)
+
+
+def e9_specs():
+    """Refusals (a rider left waiting while a driver it could have had stays free),
+    the no-refusal floor, and the rider-side learned value R against rule B."""
+    hard = {**BEST["B"], "beta": 1e6, "kappa": 0.0}
+    S = []
+    for P in (0, 3):
+        S += [{"name": f"ours P{P}", "algo": "ours", "patience": P},
+              {"name": f"ours no-refusal P{P}", "algo": "ours", "patience": P, "floor": True},
+              {"name": f"B P{P}", "algo": "ours", "patience": P, **BEST["B"]},
+              {"name": f"B no-refusal P{P}", "algo": "ours", "patience": P, **BEST["B"],
+               "floor": True},
+              {"name": f"B hard P{P}", "algo": "ours", "patience": P, **hard}]
+    for lam in R_LAMS:
+        S.append({"name": f"R lam{lam:g} P3", "patience": 3, "rider_value": lam, **R_BASE})
+    return S
+
+
+def e10_specs():
+    """Probe: how many riders would a wider pickup reach for riders who have
+    waited serve (fixed schedules, no learning yet), on B with no refusals."""
+    base = {"algo": "ours", "patience": 3, **BEST["B"], "floor": True}
+    return [{"name": "B no-refusal P3", **base},
+            {"name": "reach x1.5 at last chance", **base, "reach": (1, 1, 1, 1.5)},
+            {"name": "reach x1.25 / x1.5 after 5 / 10 min", **base, "reach": (1, 1.25, 1.5, 1.5)},
+            {"name": "reach x1.5 / x2 after 5 / 10 min", **base, "reach": (1, 1.5, 2, 2)}]
 
 
 GRIDS = {"e1": e1_specs, "e2": e2_specs, "e2b": e2b_specs, "e3": e3_specs, "e4": e4_specs,
-         "e5": e5_specs, "e6": e6_specs, "e7": e7_specs, "e8": e8_specs}
+         "e5": e5_specs, "e6": e6_specs, "e7": e7_specs, "e8": e8_specs, "e9": e9_specs,
+         "e10": e10_specs}
 TRAIN = {"e2b": lambda bench, log: train_tables(bench, log),
+         "e9": lambda bench, log: train_rider_values(bench, log, lams=R_LAMS),
          "e3": lambda bench, log: train_tables(bench, log, ["p3_idle"]),
          "e4": lambda bench, log: train_tables(bench, log, ["p3_idle"]),
          "e5": lambda bench, log: train_tables(bench, log, ["p3_idle"]),

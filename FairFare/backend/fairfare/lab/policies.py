@@ -23,11 +23,12 @@ import numpy as np
 
 class RiderTerms:
     def __init__(self, trip_value: float, beta: float = 0.0, kappa: float = 0.0,
-                 prices=None):
+                 prices=None, hard_last: bool = False):
         self.U = float(trip_value)
         self.beta = float(beta)
         self.kappa = float(kappa)
         self.prices = prices
+        self.hard_last = bool(hard_last)    # a rider at their last chance is always served
         self._key = None
         self._val = None
 
@@ -44,15 +45,27 @@ class RiderTerms:
             b += self.beta * (1.0 + urg)
         if self.prices is not None:
             b += self.prices.lam[np.asarray(ctx.req_o, np.int64)]
+        if self.hard_last and getattr(ctx, "req_left", None) is not None:
+            b = np.where(np.asarray(ctx.req_left) <= 0, 1e6, b)
         self._key, self._val = key, self.U * b
         return self._val
 
 
-def rider_aware(agent, terms: RiderTerms | None = None, in_reward: bool = False,
-                future_weight: float = 1.0, idle_cost: float = 0.0, idle_updates: bool = False):
+def rider_aware(agent, terms=None, in_reward: bool = False,
+                future_weight: float = 1.0, idle_cost: float = 0.0, idle_updates: bool = False,
+                floor: float | None = None):
     """A copy of a MOMAQL-family agent with a modified score:
 
         score' = r + future_weight * (gamma^k V[s'] - V[s]) + rider bonus
+
+    ``terms``: anything with ``bonus(ctx) -> per-row array`` (``RiderTerms``, or
+    the learned ``riders.RiderValue``).
+
+    ``floor`` (no refusals): every feasible pair scores at least ``floor`` > 0, so
+    a rider and a free driver in reach of each other are never both left
+    unmatched (the matching may still give a contested driver to another rider).
+    A pair that scored <= 0 is worth ~0 to the matching: it only fills drivers
+    that nothing better wants.
 
     ``idle_updates`` (training only): every slot, a free driver who got no trip
     also updates V towards ``-idle_cost + gamma * V[same state]``, so the table
@@ -67,7 +80,10 @@ def rider_aware(agent, terms: RiderTerms | None = None, in_reward: bool = False,
             fut = score - r
             bonus = self._terms.bonus(ctx)[ri] if self._terms is not None else 0.0
             r_out = r + bonus if self._in_reward else r
-            return r + self._fw * fut + bonus, r_out, occ, gj, b, prof_next
+            out = r + self._fw * fut + bonus
+            if self._floor is not None:
+                out = np.maximum(out, self._floor)
+            return out, r_out, occ, gj, b, prof_next
 
         def idle_update(self, t, profile, drivers, nodes, profile_next=None):
             if not self._idle_updates or len(drivers) == 0:
@@ -90,6 +106,9 @@ def rider_aware(agent, terms: RiderTerms | None = None, in_reward: bool = False,
     out._fw = float(future_weight)
     out._idle_cost = float(idle_cost)
     out._idle_updates = bool(idle_updates)
+    out._floor = None if floor is None else float(floor)
+    if out._floor is not None and out._floor <= 0:
+        raise ValueError("floor must be > 0")
     return out
 
 

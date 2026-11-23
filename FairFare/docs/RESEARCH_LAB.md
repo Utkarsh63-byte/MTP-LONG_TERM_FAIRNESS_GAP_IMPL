@@ -2,8 +2,9 @@
 
 Experiments only: nothing here changes the app yet. Code in `backend/fairfare/lab/`
 (simulator `env.py`, scores and movers `policies.py`, learners `learners.py`,
-grids `experiments.py`, tables `report.py` / `summary.py`, training-week
-validation `validate.py`), raw rows in `data/lab/*.jsonl`.
+rider-side learned value `riders.py`, grids `experiments.py`, tables `report.py` /
+`summary.py`, training-week validation `validate.py`), raw rows in
+`data/lab/*.jsonl`.
 
 **Protocol (every run):** the city's test week, 3 seeds (seed 0 = the offline
 Results week, seeds 1-2 re-sample its requests), the leak-free setup (decisions
@@ -112,7 +113,95 @@ mover with a positive net effect anywhere (Chicago; also +3.3 % at 150 drivers).
 Elsewhere repositioning costs slightly more than it adds. Once riders count in
 dispatch, there is little left for repositioning to fix.
 
-## 7. Honest limits
+## 7. Refusals: is a rider in reach always picked? (E8, E9)
+
+A rider is *refused* in a round when they are left waiting although a free
+driver the dispatcher could have given them stays free that round (the rule
+chose not to match them). Counted per servable rider; "lost after a refusal" =
+refused at least once and never served.
+
+| P3 (15 min) | New York refused / lost after refusal | Chicago | Bengaluru |
+|---|---|---|---|
+| Current FairFare | 38.0 / 26.4 % | 66.4 / 54.6 % | 33.5 / 27.1 % |
+| B | 3.5 / 0.4 % | 1.1 / 0.4 % | 6.5 / 3.8 % |
+| **B + no-refusal floor** | **0 / 0** | **0 / 0** | **0 / 0** |
+
+In the thesis protocol (P0) the current rule loses 34.2 / 59.4 / 29.3 % of riders
+to refusals and B 2.9 / 0.7 / 5.2 %.
+
+**No-refusal floor:** every feasible pair scores at least a tiny positive amount,
+so the optimal matching never leaves a rider and a free driver who can reach
+each other both unmatched (guaranteed by construction, and measured: 0 in every
+run). A contested driver can still go to another rider; those riders are counted
+as "lost to competition" (0.5 / 0.6 / 2.6 %).
+
+| P3 | Served | Value | PT/FT | Between-group var | Busy-share var |
+|---|---|---|---|---|---|
+| New York, B | 99.1 % | 44,062 | 0.96 | 0.022 | 0.0100 |
+| New York, B + floor | 99.4 % | 42,803 (-2.9 %) | 0.96 | 0.021 | 0.0111 |
+| Chicago, B | 97.9 % | 102,398 | 1.015 | 0.007 | 0.0048 |
+| Chicago, B + floor | 98.0 % | 103,113 (+0.7 %) | 1.045 | 0.049 | 0.0054 |
+| Bengaluru, B | 78.2 % | 325,745 | 1.04 | 1.3 | 0.0099 |
+| Bengaluru, B + floor | 80.6 % | 357,655 (+9.8 %) | 1.14 | 38.7 | 0.0179 |
+
+The trips B refused were the ones whose pay-fairness penalty outweighed the
+rider term, so serving them costs pay fairness, mostly in Bengaluru (the old
+rule of Kang et al. is at PT/FT 1.35 and between-group variance 153 there, P0).
+Forcing the most riders per round instead ("B hard", beta -> infinity) or only at
+the rider's last chance gives the same picture (Bengaluru PT/FT 1.13 and 1.11).
+The floor alone on the current rule also ends the refusals, but with the learned
+future term it loses value in New York (-31 %) and multiplies the busy-share
+variance by 3 to 5: B + floor is the better base.
+
+## 8. A rider-side RL agent: the learned value of a waiting rider (E9)
+
+`lab/riders.py`. Every waiting request is an agent (as in Ke, Xiao, Yang and Ye,
+"Learning to delay in ride-sourcing systems", IEEE TKDE, arXiv:1902.06228). TD(0)
+on the training weeks learns W[time profile, pickup zone, minutes waited], the
+chance that a rider left waiting this round is still served later (target 1 if
+served next round, 0 if lost, else W of the next state). The dispatcher (B's
+scores without the fixed rider term, optimal matching, no-refusal floor) adds
+lam x (1 - W) to the rider's pairs: a contested driver goes to the rider most
+likely to be lost without them. lam = U (one typical trip), also 0.5 U and 2 U.
+
+| P3, vs B + floor | Served | Value | Wait |
+|---|---|---|---|
+| New York, R (lam = U) | -0.1 points | -6.3 % | +0.4 min |
+| Chicago, R | -0.1 points | -2.5 % | +0.2 min |
+| Bengaluru, R | +0.2 points | +0.5 % | +0.05 min |
+
+**Not better** (the same for lam = 0.5 U and 2 U). Once no rider is refused, the
+order in which competing riders are served hardly matters: almost every rider
+still lost never had a free driver in reach.
+
+## 9. Where the last riders are lost, and a wider pickup reach (E10)
+
+With B + floor in Bengaluru (seed 0), 440 of 2,657 riders (16.6 %) never had a
+free driver within the 7 km pickup limit. Their nearest free driver was a median
+10.2 km away (34 % within 8.8 km, 53 % within 10.5 km, 70 % within 14 km). Eight
+outer zones hold 46 % of them (one zone lost 48 of its 70 riders), and more than
+half wait between 18:00 and 02:00. Chicago has 107 such riders (1.4 %), New York
+almost none.
+
+A probe with fixed schedules (no learning): the pickup limit grows for riders who
+have already waited, in the dispatcher's view and the outcome alike.
+
+| B + floor, P3 | New York served | Chicago served | Bengaluru served / quiet-zone service / wait / PT-FT |
+|---|---|---|---|
+| Fixed 7-8 km limit | 99.4 % | 98.0 % | 80.6 % / 0.74 / 15.6 min / 1.14 |
+| x1.5 at the last chance | 99.6 % | 98.6 % | 86.6 % / 0.80 / 18.3 min / 1.21 |
+| x1.25 after 5 min, x1.5 after 10 min | 99.7 % | 98.7 % | 87.4 % / 0.81 / 18.0 min / 1.23 |
+| x1.5 after 5 min, x2 after 10 min | 99.8 % | 99.1 % | 89.4 % / 0.86 / 19.6 min / 1.24 |
+
+The reach is the lever that is left for riders: +6 to +9 points in Bengaluru and
+fairer service across zones (zone SD 0.16 -> 0.11-0.12), paid for with longer
+pickups (mean 15.0 -> 16.3-18.0 min, p90 25 -> 28-33 min) and pay fairness
+(PT/FT 1.21-1.24; between-group variance 158-175, as high as the old rule's 153).
+Outer-zone evening trips are long and go to whoever is online. The schedules
+above are hand-set; learning the reach per zone, hour and wait is the open
+rider-side RL question.
+
+## 10. Honest limits
 
 * Three seeds of one test week; Bengaluru is synthetic; the lab is the research
   slot simulator (the live engine's continuous time is not tested here).
@@ -121,3 +210,8 @@ dispatch, there is little left for repositioning to fix.
   (still about 200 times below the old rule's); PT/FT stays 0.96-1.04.
 * beta is a platform choice (how much a served rider is worth); it was set on
   training data, not tuned on the test week. DQN had no hyperparameter search.
+* The no-refusal floor and the wider reach both cost pay fairness in Bengaluru
+  (sections 7 and 9); they are trade-offs to choose, not free gains.
+* The simulator has no cancellation after a match and no driver declines: a rider
+  matched to a 30-minute pickup waits for it, and a driver accepts every pickup.
+  The wider-reach probe (E10) leans on that most.

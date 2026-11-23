@@ -54,12 +54,22 @@ def row(res, sc, cfg, *, low_zones=None) -> dict:
     sh = sc.timeline.slot_hours
     pick_km = float(np.nansum(lab["pick_km"]))
     total = float(m.total_utility)
+    refused = lab.get("refused", np.zeros_like(sv))
     return {
         "served_pct": 100.0 * served / n_sv,
         "lost_no_reach_pct": 100.0 * float((lost & ~lab["reach"]).sum()) / n_sv,
         "lost_declined_pct": 100.0 * float((lost & lab["reach"]).sum()) / n_sv,
+        # refused: left waiting in some round although a driver the dispatcher could
+        # have given it stayed free that round (the rule chose not to match them)
+        "refused_pct": 100.0 * float((sv & refused).sum()) / n_sv,
+        "lost_refused_pct": 100.0 * float((lost & refused).sum()) / n_sv,
+        # a driver was in reach, but every such driver went to another rider
+        # (or the dispatcher's travel tables ruled the pickup out)
+        "lost_competition_pct": 100.0 * float((lost & lab["reach"] & ~refused).sum()) / n_sv,
         "wait_min": _f(np.mean(wait)) if len(wait) else None,
         "wait_p90": _f(np.percentile(wait, 90)) if len(wait) else None,
+        "pickup_min": _f(np.nanmean(lab["pick_min"][sv & got])) if served else None,
+        "pickup_p90": _f(np.nanpercentile(lab["pick_min"][sv & got], 90)) if served else None,
         "zone_service_sd": _f(zstd),
         "zone_service_min10": _f(np.percentile(rates, 10)) if len(zones) else None,
         "quiet_zone_service": _f(low) if low is not None else None,

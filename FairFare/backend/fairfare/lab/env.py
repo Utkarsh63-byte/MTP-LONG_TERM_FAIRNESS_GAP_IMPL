@@ -103,9 +103,15 @@ class LearnWrap:
 
 
 def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world=None,
-            mover=None, seed: int = 0, method: str = "", hooks=()):
+            mover=None, seed: int = 0, method: str = "", hooks=(), reach_growth=None):
+    """``reach_growth`` (optional): the pickup reach of a rider who has waited
+    ``a`` slots is ``max_pickup_km * reach_growth[a]`` (last entry for older),
+    in the dispatcher's view and the outcome alike. None = the fixed reach."""
     from ltf.sim.env import EpisodeResult
 
+    growth = None if reach_growth is None else np.asarray(reach_growth, float)
+    if growth is not None and (growth.ndim != 1 or len(growth) == 0 or (growth < 1).any()):
+        raise ValueError("reach_growth: a non-empty sequence of factors >= 1")
     sc = scenario
     tl, dr, rq, um = sc.timeline, sc.drivers, sc.requests, sc.utility
     du = dispatch_utility
@@ -132,6 +138,8 @@ def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world
     pick_min = np.full(N, np.nan)
     pick_km = np.full(N, np.nan)
     reach = np.zeros(N, bool)          # some free driver was in reach while it waited
+    refused = np.zeros(N, bool)        # left waiting in a round while a driver the
+    #                                    dispatcher could have given it stayed free
     servable = np.zeros(N, bool)
     queue: list = []
 
@@ -218,16 +226,23 @@ def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world
                 D = np.broadcast_to(rd[:, None], (m_, len(avail)))
                 U = um.utility(G, O, D, p)
                 OC = um.occupancy_slots(G, O, D, p)
-                FS = um.feasible(G, O)
+                age = (t - rq.slot[rows]).astype(np.int32)
+                if growth is None:
+                    FS = um.feasible(G, O)
+                else:
+                    gr = growth[np.minimum(age, len(growth) - 1)][:, None]
+                    FS = um.pickup_km(G, O) <= um.cfg.utility.max_pickup_km * gr
                 if du is None:
                     Ud, OCd, FSd, ok = U, OC, FS, FS
                 else:
                     Ud = du.utility(G, O, D, p)
                     OCd = du.occupancy_slots(G, O, D, p)
-                    FSd = du.feasible(G, O)
+                    if growth is None:
+                        FSd = du.feasible(G, O)
+                    else:
+                        FSd = du.pickup_km(G, O) <= du.cfg.utility.max_pickup_km * gr
                     ok = FSd & FS
                 reach[rows[FS.any(axis=1)]] = True
-                age = (t - rq.slot[rows]).astype(np.int32)
                 ctx = LabContext(
                     t=t, profile=p, req_idx=rows, req_o=ro, req_d=rd,
                     drv_idx=avail, drv_node=gn, utility=Ud, occupancy=OCd, feasible=FSd,
@@ -235,10 +250,10 @@ def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world
                     n_trips=n_trips, group=dr.group, online_total=online_total,
                     req_age=age, req_left=(P - age).astype(np.int32), patience=P)
                 pairs = policy.assign(ctx)
+                taken = np.zeros(len(avail), bool)
+                used = np.zeros(m_, bool)
                 if pairs is not None and len(pairs) > 0:
                     pairs = np.asarray(pairs, np.int64).reshape(-1, 2)
-                    taken = np.zeros(len(avail), bool)
-                    used = np.zeros(m_, bool)
                     for ri, dj in pairs:
                         if taken[dj] or used[ri] or not ok[ri, dj]:
                             continue
@@ -272,7 +287,12 @@ def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world
                         next_ok[v] = t + oc
                     if hasattr(policy, "observe"):
                         policy.observe(ctx, pairs)
+                spare = ~used & ok[:, ~taken].any(axis=1)
+                refused[rows[spare]] = True
         done = set(served_now)
+        for h in hooks:
+            if hasattr(h, "on_round"):
+                h.on_round(t, int(tl.profile[t]), active, served_now, P, rq)
         queue = [i for i in active if i not in done and (t - int(rq.slot[i])) < P]
         if hasattr(policy, "idle_update"):
             waiting = np.flatnonzero(online & (busy_until <= t))
@@ -280,8 +300,9 @@ def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world
                 policy.idle_update(t, int(tl.profile[t]), waiting, node[waiting],
                                    int(tl.profile[min(t + 1, T - 1)]))
         for h in hooks:
-            h.on_slot(t, rq.o[s0:s1], rq.o[served_now] if served_now else np.empty(0, int),
-                      queue)
+            if hasattr(h, "on_slot"):
+                h.on_slot(t, rq.o[s0:s1],
+                          rq.o[served_now] if served_now else np.empty(0, int), queue)
 
         if mover is not None:
             free = online & (busy_until <= t)
@@ -358,7 +379,7 @@ def run_lab(scenario, policy, dispatch_utility=None, *, patience: int = 0, world
     done_moves = [mv for mv in moves if mv["outcome"] != "open"]
     res.meta["lab"] = {
         "patience": P, "asg_slot": asg_slot, "pick_min": pick_min, "pick_km": pick_km,
-        "reach": reach, "servable": servable, "idle_slots": idle_slots,
+        "reach": reach, "refused": refused, "servable": servable, "idle_slots": idle_slots,
         "move_slots": move_slots, "moves": len(moves),
         "repo_km": float(sum(mv["frac"] * mv["km"] for mv in done_moves)),
         "repo_cost": float(sum(mv["cost"] for mv in done_moves)),
