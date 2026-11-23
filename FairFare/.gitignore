@@ -11,3 +11,4 @@ docs/study_guide/*.html
 .pytest_cache/
 .DS_Store
 *.log
+data/lab/tables/
