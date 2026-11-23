@@ -11,8 +11,6 @@ export const REPO_COLOR = '#22D3EE';
 const MODE_HELP = {
   off: 'Free drivers wait where their last trip ended (the thesis setting).',
   rl: 'A learned Q-table decides where each free driver waits: stay, or drive to a nearby zone.',
-  demand: 'Baseline: drive to the reachable zone with the most forecast demand nearby (20% more than here).',
-  random: 'Baseline: stay or drive to a reachable zone, picked at random.',
 };
 
 const KIND = {
@@ -52,7 +50,7 @@ export function RepositionPanel({ session, metrics, events, onControl, busy, isM
       ) : null}
     >
       <div data-testid="reposition-panel">
-        <div role="radiogroup" aria-label="Repositioning mode" className="grid grid-cols-4 gap-1 rounded-xl bg-white/[0.06] p-1 ring-1 ring-white/[0.08]">
+        <div role="radiogroup" aria-label="Repositioning mode" className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1 ring-1 ring-white/[0.08]">
           {(info?.modes ?? []).map((m) => {
             const on = m.id === mode;
             return (

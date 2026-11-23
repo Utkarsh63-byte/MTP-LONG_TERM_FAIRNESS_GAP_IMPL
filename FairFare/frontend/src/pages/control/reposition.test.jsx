@@ -10,8 +10,6 @@ import { PERSONA_STATUSES, REPOSITION_EVENTS, TICK_DRIVER_STATUS } from '../../a
 const MODES = [
   { id: 'off', name: 'Off', available: true },
   { id: 'rl', name: 'RL (learned)', available: true },
-  { id: 'demand', name: 'Highest demand', available: true },
-  { id: 'random', name: 'Random', available: true },
 ];
 const session = (mode = 'rl', modes = MODES) => ({
   city: 'nyc', clock: 'Fri 18:00', t: 1000,
@@ -53,10 +51,10 @@ describe('the repositioning panel', () => {
       onWhy={onWhy} currency="$" busy={false} isMock={false} />);
     const group = screen.getByRole('radiogroup', { name: 'Repositioning mode' });
     const radios = within(group).getAllByRole('radio');
-    expect(radios.map((r) => r.textContent)).toEqual(['Off', 'RL', 'Highest demand', 'Random']);
+    expect(radios.map((r) => r.textContent)).toEqual(['Off', 'RL']);
     expect(within(group).getByRole('radio', { name: 'RL' })).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(within(group).getByRole('radio', { name: 'Highest demand' }));
-    expect(onControl).toHaveBeenCalledWith('reposition', 'demand');
+    fireEvent.click(within(group).getByRole('radio', { name: 'Off' }));
+    expect(onControl).toHaveBeenCalledWith('reposition', 'off');
     expect(screen.getByTestId('repo-moving')).toHaveTextContent('7');
     expect(screen.getByTestId('repo-moving')).toHaveTextContent('31 moves started');
     expect(screen.getByTestId('repo-outcomes')).toHaveTextContent('4 cut short by a ride');
@@ -84,17 +82,16 @@ describe('the repositioning panel', () => {
 });
 
 describe('Control room with the demo backend', () => {
-  test('the mode can be switched; demo mode has no learned table and says it moves no cars', async () => {
+  test('two modes, Off and RL; demo mode has no learned table and says it moves no cars', async () => {
     const backend = makeMock();
     renderApp(<Control />, { route: '/control', backend });
     await act(async () => { backend.server.pump(0.2); });
     const panel = await screen.findByTestId('reposition-panel');
+    expect(within(panel).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Off', 'RL']);
     expect(within(panel).getByRole('radio', { name: 'RL' })).toBeDisabled();
     expect(within(panel).getByRole('radio', { name: 'Off' })).toHaveAttribute('aria-checked', 'true');
-    await act(async () => { fireEvent.click(within(panel).getByRole('radio', { name: 'Highest demand' })); });
-    await screen.findByText(/most forecast demand nearby/);
-    expect(within(panel).getByRole('radio', { name: 'Highest demand' })).toHaveAttribute('aria-checked', 'true');
-    expect(backend.server.engine.session().reposition.mode).toBe('demand');
+    expect(() => backend.server.engine.setReposition('demand')).toThrow(/Unknown repositioning mode/);
+    expect(panel).not.toHaveTextContent(/highest demand|random/i);
     expect(panel).toHaveTextContent('Demo mode moves no cars');
     expect(screen.getByText('Repositioning', { selector: 'span' })).toBeInTheDocument(); // map legend
   });

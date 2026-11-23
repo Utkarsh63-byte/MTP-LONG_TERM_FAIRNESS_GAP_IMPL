@@ -442,7 +442,7 @@ class AppState:
         mode = self.reposition if (self.reposition != "rl" or trained) else "off"
         return {"mode": mode, "trained": trained, "model": None,
                 "modes": [{"id": m, "name": RC.MODE_NAMES[m],
-                           "available": m != "rl" or trained} for m in RC.MODES]}
+                           "available": m != "rl" or trained} for m in RC.LIVE_MODES]}
 
     def session_payload(self) -> dict | None:
         if self.engine is None:
@@ -688,7 +688,7 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
                 raise HTTPException(400, "Speed must be a number between 0 and 3600.")
         repo = body.get("reposition")
         if repo is not None:
-            from ..reposition.core import MODES as REPO_MODES
+            from ..reposition.core import LIVE_MODES as REPO_MODES
             if repo not in REPO_MODES:
                 raise HTTPException(400, f"Repositioning must be one of "
                                          f"{', '.join(REPO_MODES)}.")

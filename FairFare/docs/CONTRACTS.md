@@ -424,8 +424,9 @@ Rules:
     per straight-line km at the city's speed for that hour (`dropoff_outside_km`).
 
 15. **Repositioning** (`fairfare.reposition`, docs/REPOSITIONING.md). `LiveEngine(...,
-    reposition="off")`, `.set_reposition(mode)` with mode `off | rl | demand | random`
-    (`rl` needs `models_dir/reposition.npz`). After each dispatch round, drivers left
+    reposition="off")`, `.set_reposition(mode)` with mode `off | rl` (`rl` needs
+    `models_dir/reposition.npz`; the random and highest-demand baselines exist only in the
+    offline comparison). After each dispatch round, drivers left
     idle (online, no offer, not moving, at most once per 5 simulated minutes, 10
     minutes after arriving) choose stay or one of the 6 nearest zones. Status
     `repositioning` (tick code 5); a moving car stays available to the dispatcher (seen

@@ -405,8 +405,15 @@ def e7_specs():
             {"name": "nearest P0", "algo": "nearest", "patience": 0}]
 
 
+def e8_specs():
+    """Never refuse a rider with a driver in reach (beta -> infinity) against beta 0.5."""
+    hard = {**BEST["B"], "beta": 1e6, "kappa": 0.0}
+    return [{"name": f"B P{P}", "algo": "ours", "patience": P, **BEST["B"]} for P in (0, 3)] + \
+        [{"name": f"B hard P{P}", "algo": "ours", "patience": P, **hard} for P in (0, 3)]
+
+
 GRIDS = {"e1": e1_specs, "e2": e2_specs, "e2b": e2b_specs, "e3": e3_specs, "e4": e4_specs,
-         "e5": e5_specs, "e6": e6_specs, "e7": e7_specs}
+         "e5": e5_specs, "e6": e6_specs, "e7": e7_specs, "e8": e8_specs}
 TRAIN = {"e2b": lambda bench, log: train_tables(bench, log),
          "e3": lambda bench, log: train_tables(bench, log, ["p3_idle"]),
          "e4": lambda bench, log: train_tables(bench, log, ["p3_idle"]),

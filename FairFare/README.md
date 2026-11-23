@@ -118,8 +118,7 @@ The dispatcher decides who gets a ride; **repositioning** decides where a driver
 left free should wait: stay, or drive to one of the 6 nearest zones. A tabular
 Q-learning policy, one table per city, is trained offline on the training week
 and a forecast week only, then used live. In the **Control room**, *Repositioning*
-switches between Off (the default, the thesis setting), RL, Highest demand and
-Random; moving cars get a ring and a dashed path to their outlined destination
+switches between Off (the default, the thesis setting) and RL; moving cars get a ring and a dashed path to their outlined destination
 zone, every move has a *why*, and the panel shows distance, cost, idle time and
 demand coverage. A ride given to a moving car interrupts the move. The dispatcher
 is unchanged.

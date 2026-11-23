@@ -81,10 +81,11 @@ def test_the_mode_survives_a_restart_and_falls_back_where_no_table_exists(client
     assert s["reposition"]["mode"] == "off" and s["reposition"]["trained"] is False
     r = client.post("/api/session/control", json={"action": "reposition", "value": "rl"})
     assert r.status_code == 400 and "train" in r.json()["detail"]
-    s = client.post("/api/session", json={"city": "tiny", "reposition": "demand"}).json()
-    assert s["reposition"]["mode"] == "demand"
-    r = client.post("/api/session", json={"city": "tiny", "reposition": 3})
-    assert r.status_code == 400
+    s = client.post("/api/session", json={"city": "tiny", "reposition": "rl"}).json()
+    assert s["reposition"]["mode"] == "rl"
+    for bad in (3, "demand", "random"):
+        r = client.post("/api/session", json={"city": "tiny", "reposition": bad})
+        assert r.status_code == 400
     client.post("/api/session/control", json={"action": "reposition", "value": "off"})
 
 

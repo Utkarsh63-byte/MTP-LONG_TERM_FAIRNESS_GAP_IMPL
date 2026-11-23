@@ -1619,12 +1619,12 @@ class LiveEngine:
         self._repo_world = world
 
     def set_reposition(self, mode) -> None:
-        """Choose the repositioning mode: off, rl, demand or random. Moves already
-        under way finish; new decisions follow the new mode."""
+        """Turn repositioning off or on (the learned table). Moves already under way
+        finish; new decisions follow the new mode."""
         from ..reposition import core as RC
-        if mode not in RC.MODES:
+        if mode not in RC.LIVE_MODES:
             raise BadRequest(f"Unknown repositioning mode {mode!r}; use one of "
-                             f"{', '.join(RC.MODES)}.")
+                             f"{', '.join(RC.LIVE_MODES)}.")
         if mode == "rl" and self._repo_table is None:
             raise BadRequest("There is no trained repositioning table for this city; train "
                              "it with `python -m fairfare.reposition.train <city>`.")
@@ -1781,18 +1781,10 @@ class LiveEngine:
             j = max(trusted, key=lambda k: q[k])
             return (f"The learned table kept {nm} in {here}: staying scores {q[0]:.2f}, the "
                     f"best move ({self.zone_names[int(obs.dests[j])]}) {q[j]:.2f}{fair}.")
-        if mode == "demand":
-            if a > 0:
-                return (f"The highest-demand rule sent {nm} from {here} to {there}: forecast "
-                        f"{obs.demand[a]:.1f} requests an hour nearby against {dem_here:.1f} "
-                        f"near {here}.")
-            return (f"The highest-demand rule kept {nm} in {here}: no zone in reach has "
-                    f"{100 * (self._repo_cfg.demand_margin - 1):.0f}% more forecast demand "
-                    f"nearby.")
         n_opt = 1 + len(moves)
-        if a > 0:
-            return f"The random rule sent {nm} to {there}, picked at random among {n_opt} options."
-        return f"The random rule kept {nm} in {here}, picked at random among {n_opt} options."
+        verb = "sent" if a > 0 else "kept"
+        where = f"{nm} to {there}" if a > 0 else f"{nm} in {here}"
+        return f"The repositioning policy {verb} {where} ({n_opt} options)."
 
     def _start_move(self, v: int, z: int, p: int, dec: dict) -> None:
         g = int(self.node[v])
@@ -1934,7 +1926,7 @@ class LiveEngine:
         trained = self._repo_table is not None
         return {"mode": self.repo_mode, "trained": trained, "model": self._repo_model(),
                 "modes": [{"id": m, "name": RC.MODE_NAMES[m],
-                           "available": m != "rl" or trained} for m in RC.MODES]}
+                           "available": m != "rl" or trained} for m in RC.LIVE_MODES]}
 
     def reposition_view(self, limit: int = 40) -> dict:
         ids = [i for i in reversed(self._repo_moves) if i in self._repo_log][:int(limit)]

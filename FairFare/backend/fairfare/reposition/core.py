@@ -61,7 +61,8 @@ from pathlib import Path
 
 import numpy as np
 
-MODES = ("off", "rl", "demand", "random")
+MODES = ("off", "rl", "demand", "random")     # every policy (offline comparison)
+LIVE_MODES = ("off", "rl")                    # what the live app offers
 MODE_NAMES = {"off": "Off", "rl": "RL (learned)", "demand": "Highest demand",
               "random": "Random"}
 EPS = 1e-9

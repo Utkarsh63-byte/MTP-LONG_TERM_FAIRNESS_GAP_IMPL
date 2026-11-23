@@ -65,6 +65,20 @@ def _force_moves(eng):
     q.N[:] = 100
 
 
+def _varied_moves(eng, seed=3):
+    """A seeded random learned table: the RL policy then moves often, to varied zones."""
+    q = eng._repo_table
+    rng = np.random.default_rng(seed)
+    q.Q[:] = rng.normal(0.0, 1.0, q.Q.shape)
+    q.N[:] = 100
+
+
+def _rl_varied(make, **kw):
+    eng = make(reposition="rl", **kw)
+    _varied_moves(eng)
+    return eng
+
+
 def _invariants(eng):
     from fairfare.engine.live import OFFLINE, REPOSITIONING
     for v in range(eng.n):
@@ -89,7 +103,7 @@ def test_off_by_default_and_nothing_moves(make):
     s = eng.session()
     assert set(s["reposition"]) == REPO_SESSION_KEYS
     assert s["reposition"]["mode"] == "off" and s["reposition"]["trained"] is True
-    assert {m["id"] for m in s["reposition"]["modes"]} == set(C.MODES)
+    assert [m["id"] for m in s["reposition"]["modes"]] == list(C.LIVE_MODES) == ["off", "rl"]
     for _ in range(240):
         eng.step(30)
         assert not (eng.status == 5).any()
@@ -114,10 +128,12 @@ def test_off_mode_leaves_the_city_exactly_as_before(make):
 def test_mode_validation(make, rt, tmp_path):
     from fairfare.engine.live import EngineError, LiveEngine
     eng = make()
-    with pytest.raises(EngineError):
-        eng.set_reposition("teleport")
-    eng.set_reposition("demand")
-    assert eng.session()["reposition"]["mode"] == "demand"
+    for bad in ("teleport", "demand", "random"):          # the live app offers off and rl
+        with pytest.raises(EngineError):
+            eng.set_reposition(bad)
+    eng.set_reposition("rl")
+    assert eng.session()["reposition"]["mode"] == "rl"
+    assert [m["id"] for m in eng.session()["reposition"]["modes"]] == ["off", "rl"]
     eng.set_reposition("off")
     import dataclasses
     bare = dataclasses.replace(rt, models_dir=tmp_path)
@@ -130,13 +146,13 @@ def test_mode_validation(make, rt, tmp_path):
     assert next(m for m in s["modes"] if m["id"] == "rl")["available"] is False
     with pytest.raises(EngineError):
         e2.set_reposition("rl")
-    e2.set_reposition("random")                       # baselines need no table
+    e2.set_reposition("off")
 
 
 # ---------------------------------------------------------------- motion and status
 def test_moves_only_free_drivers_and_keeps_every_invariant(make):
     from fairfare.engine.live import IDLE
-    eng = make(reposition="random")
+    eng = _rl_varied(make)
     real_start = eng._start_move
     at_start = []
 
@@ -308,7 +324,7 @@ def test_an_offer_to_a_moving_manual_driver_stops_the_move(make, rt):
 
 
 def test_no_endless_driving(make):
-    eng = make(reposition="random")
+    eng = _rl_varied(make)
     for _ in range(8 * 120):
         eng.step(30)
     cfg = eng._repo_cfg
@@ -373,8 +389,8 @@ def test_tick_persona_decision_and_stats_shapes(make):
 
 
 def test_big_steps_equal_small_steps_with_repositioning(make):
-    a = make(reposition="random")
-    b = make(reposition="random")
+    a = _rl_varied(make)
+    b = _rl_varied(make)
     a.step(3 * 3600)
     for _ in range(3 * 120):
         b.step(30)
@@ -384,7 +400,7 @@ def test_big_steps_equal_small_steps_with_repositioning(make):
 
 
 def test_stories_count_moving_drivers_as_free(make):
-    eng = make(reposition="random")
+    eng = _rl_varied(make)
     eng.step(1800)
     st = eng.story("rush-hour")
     assert st["decisions"]["ours"]["candidates"] is not None

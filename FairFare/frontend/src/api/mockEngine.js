@@ -1068,13 +1068,13 @@ export class MockEngine {
   repositionInfo() {
     return {
       mode: this.repoMode ?? 'off', trained: false, model: null,
-      modes: [['off', 'Off'], ['rl', 'RL (learned)'], ['demand', 'Highest demand'], ['random', 'Random']]
+      modes: [['off', 'Off'], ['rl', 'RL (learned)']]
         .map(([id, name]) => ({ id, name, available: id !== 'rl' })),
     };
   }
 
   setReposition(mode) {
-    if (!['off', 'rl', 'demand', 'random'].includes(mode)) {
+    if (!['off', 'rl'].includes(mode)) {
       throw Object.assign(new Error(`Unknown repositioning mode '${mode}'.`), { status: 400 });
     }
     if (mode === 'rl') {

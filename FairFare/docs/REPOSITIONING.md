@@ -128,7 +128,11 @@ cd FairFare/backend
 node ../scripts/screenshots_reposition.mjs http://127.0.0.1:8000 ../docs/screenshots rl
 ```
 
-API: `POST /api/session/control {"action": "reposition", "value": "off|rl|demand|random"}`,
+The live app offers two modes, Off and RL. The random and highest-demand rules
+exist only as baselines in the offline comparison below (the brief asked for that
+four-way comparison).
+
+API: `POST /api/session/control {"action": "reposition", "value": "off|rl"}`,
 `POST /api/session {"reposition": "rl"}`, `GET /api/repositioning`,
 `GET /api/repositioning/decisions/{id}`, `GET /api/repositioning/results/{city}`.
 
