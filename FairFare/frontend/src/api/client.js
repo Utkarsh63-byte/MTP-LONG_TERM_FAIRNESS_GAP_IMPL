@@ -44,6 +44,10 @@ export function makeApi(request) {
     acceptOffer: (id) => request('POST', `/api/offers/${enc(id)}/accept`),
     declineOffer: (id) => request('POST', `/api/offers/${enc(id)}/decline`),
     decision: (id) => request('GET', `/api/decisions/${enc(id)}`),
+    // the repositioning layer: live view, one decision, the offline comparison
+    repositioning: (limit) => request('GET', `/api/repositioning${qs({ limit })}`),
+    repositionDecision: (id) => request('GET', `/api/repositioning/decisions/${enc(id)}`),
+    repositionResults: (city) => request('GET', `/api/repositioning/results/${enc(city)}`),
     compare: (city, a, b) => request('GET', `/api/compare/${enc(city)}?a=${enc(a)}&b=${enc(b)}`),
     results: (city) => request('GET', `/api/results/${enc(city)}`),
     learn: () => request('GET', '/api/learn'),

@@ -991,7 +991,7 @@ export class MockEngine {
       },
       today: { hours: round(d.today.onlineSec / 3600, 2), earnings: round(d.today.earned, 2), trips: d.today.trips },
       fleet: { rate_avg: round(mean(all), 2), rate_ft: round(mean(ft), 2), rate_pt: round(mean(pt), 2) },
-      offer, ride, recent: d.recent.map((x) => ({ ...x })),
+      offer, ride, recent: d.recent.map((x) => ({ ...x })), reposition: null,
     };
   }
 
@@ -1058,7 +1058,42 @@ export class MockEngine {
       dispatch_interval_s: DISPATCH_S, offer_timeout_s: OFFER_TIMEOUT_S,
       suggested_pickup: this.suggestedPickup(), driver_share: DRIVER_SHARE,
       timezone: this.window.timezone, local_start: this.window.local, data_window: [this.window.start, this.window.end],
+      reposition: this.repositionInfo(),
     };
+  }
+
+  // ------------------------------------------------------------ repositioning
+  // Demo mode has no learned table and moves no cars: the mode can be switched and
+  // every shape is there, but repositioning itself runs only on the live server.
+  repositionInfo() {
+    return {
+      mode: this.repoMode ?? 'off', trained: false, model: null,
+      modes: [['off', 'Off'], ['rl', 'RL (learned)'], ['demand', 'Highest demand'], ['random', 'Random']]
+        .map(([id, name]) => ({ id, name, available: id !== 'rl' })),
+    };
+  }
+
+  setReposition(mode) {
+    if (!['off', 'rl', 'demand', 'random'].includes(mode)) {
+      throw Object.assign(new Error(`Unknown repositioning mode '${mode}'.`), { status: 400 });
+    }
+    if (mode === 'rl') {
+      throw Object.assign(new Error('Demo mode has no trained repositioning table; start the FairFare server.'), { status: 400 });
+    }
+    this.repoMode = mode;
+  }
+
+  repositionStats() {
+    return {
+      mode: this.repoMode ?? 'off', moving: 0, started: 0, arrived: 0, interrupted: 0, cancelled: 0,
+      decisions: 0, stays: 0, km: 0, minutes: 0, cost: 0, idle_share: null, idle_min_per_hour: null,
+      coverage_requests: null, coverage_demand: null, avg_pickup_km: null,
+    };
+  }
+
+  repositionView() {
+    const info = this.repositionInfo();
+    return { mode: info.mode, trained: false, model: null, stats: this.repositionStats(), decisions: [] };
   }
 
   /** "Fri 18:04": the simulated clock (the city's local weekday and time when the session began). */
@@ -1083,7 +1118,7 @@ export class MockEngine {
     }
     return {
       type: 'tick', t: round(this.t, 1), clock: this._clock(this.t), speed: this.speed, running: this.running,
-      algorithm: this.algorithm, drivers, rides, metrics: null, events: [],
+      algorithm: this.algorithm, drivers, rides, metrics: null, events: [], repositions: [],
     };
   }
 
@@ -1157,6 +1192,7 @@ export class MockEngine {
         .map((d) => [round(d.onlineSec / 3600, 2), round(d.cum, 1), d.group, d.id]),
       history: this.history.map((h) => [...h]),
       ...this._payStats(),
+      reposition: this.repositionStats(),
     };
   }
 

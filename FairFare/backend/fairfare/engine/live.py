@@ -41,9 +41,12 @@ from ..sim import people
 from . import geometry as geo
 from .replay import run_replay
 
-OFFLINE, IDLE, TO_PICKUP, ON_TRIP, OFFERED = 0, 1, 2, 3, 4
+OFFLINE, IDLE, TO_PICKUP, ON_TRIP, OFFERED, REPOSITIONING = 0, 1, 2, 3, 4, 5
 STATUS_NAMES = {OFFLINE: "offline", IDLE: "idle", TO_PICKUP: "to_pickup",
-                ON_TRIP: "on_trip", OFFERED: "offered"}
+                ON_TRIP: "on_trip", OFFERED: "offered", REPOSITIONING: "repositioning"}
+REPO_EVENT_KINDS = ("reposition", "reposition_arrived", "reposition_stopped")
+REPO_STOP_WHY = {"ride": "a ride was given to them", "offer": "a ride was offered to them",
+                 "shift": "the shift ended", "offline": "they went offline"}
 RIDE_CODES = {"searching": 0, "offered": 1, "arriving": 2, "on_trip": 3}
 FINAL = ("completed", "cancelled", "expired")
 STORIES = ("ramesh-or-suresh", "rush-hour", "mohan-waiting")
@@ -197,7 +200,8 @@ class LiveEngine:
 
     def __init__(self, runtime, algo_id: str = "ours", speed: float = 10.0,
                  start_t: float | None = None, warm_start: bool = True,
-                 allow_untrained: bool = False, clock=time.monotonic, seed: int = 0):
+                 allow_untrained: bool = False, clock=time.monotonic, seed: int = 0,
+                 reposition: str = "off"):
         self.rt = runtime
         self.sc = sc = runtime.scenario
         self.cfg = runtime.cfg
@@ -269,6 +273,9 @@ class LiveEngine:
             self._warm_start()
         else:
             self._cold_start()
+        self._repo_setup()
+        if reposition != "off":
+            self.set_reposition(reposition)
         self._next_slot_k = self.start_slot
         self._next_dispatch_k = int(math.ceil(self.start_t / self.dispatch_interval_s))
         self._next_hist_k = int(self.start_t // self.history_every_s) + 1
@@ -558,17 +565,21 @@ class LiveEngine:
         self.path_t0[v] = t0
         self.path_t1[v] = t1
 
+    def _free_mask(self) -> np.ndarray:
+        """Drivers the dispatcher may use: idle, or repositioning (a ride interrupts it)."""
+        return (self.status == IDLE) | (self.status == REPOSITIONING)
+
     def _position(self, v: int) -> tuple[float, float, float]:
         st = self.status[v]
         p = self.path[v]
-        if st in (TO_PICKUP, ON_TRIP) and p is not None:
+        if st in (TO_PICKUP, ON_TRIP, REPOSITIONING) and p is not None:
             t0, t1 = self.path_t0[v], self.path_t1[v]
             frac = 1.0 if t1 <= t0 else (self.t - t0) / (t1 - t0)
             return p.position(frac)
         return float(self.lat[v]), float(self.lon[v]), float(self.bearing[v])
 
     def _zone_now(self, v: int) -> int:
-        if self.status[v] in (TO_PICKUP, ON_TRIP):
+        if self.status[v] in (TO_PICKUP, ON_TRIP):    # moving drivers: node (half-way rule)
             lat, lon, _ = self._position(v)
             return self.zones.zone_of(lat, lon)
         return int(self.node[v])
@@ -646,7 +657,8 @@ class LiveEngine:
         if not self.places:
             return None
         manual = [int(v) for v in np.flatnonzero(self.manual)]
-        vs = ([v for v in manual if self.status[v] == IDLE]
+        free = self._free_mask()
+        vs = ([v for v in manual if free[v]]
               or [v for v in manual if self.status[v] != OFFLINE]
               or [v for v in self.persona_ids if self.status[v] != OFFLINE]
               or list(self.persona_ids))
@@ -688,6 +700,8 @@ class LiveEngine:
             raise BadRequest("Time can only move forward.")
         target = min(self.t + dt, self.t_end)
         self._run_until(target)
+        if target > self.t:
+            self._accumulate(target - self.t)
         self.t = max(self.t, target)
         if self.t >= self.t_end:
             self.running = False
@@ -712,6 +726,7 @@ class LiveEngine:
             if src is None or best_t > target:
                 return
             if best_t > self.t:
+                self._accumulate(best_t - self.t)
                 self.t = best_t
             if src == "arr":
                 i = int(self._arr_order[self._arr_ptr])
@@ -727,6 +742,10 @@ class LiveEngine:
                     self._on_expiry(payload)
                 elif kind == "extra":
                     self._add_background(*payload)
+                elif kind == "repo_mid":
+                    self._on_repo_mid(*payload)
+                elif kind == "repo_arrive":
+                    self._on_repo_arrive(*payload)
             elif src == "slot":
                 s = self._next_slot_k
                 self._next_slot_k += 1
@@ -779,6 +798,11 @@ class LiveEngine:
         self._enqueue(ride)
 
     def _enqueue(self, ride: Ride) -> None:
+        free = np.flatnonzero(self._free_mask())
+        self._cov[1] += 1
+        if len(free) and bool((self.graph.dist[self.node[free], ride.o]
+                               <= self.max_pickup_km).any()):
+            self._cov[0] += 1
         self._rides[ride.id] = ride
         self._waiting[ride.id] = ride
         if ride.manual:
@@ -833,7 +857,7 @@ class LiveEngine:
                 out_d, extra_min)
 
     def _pickup_eta(self, o: int, p: int) -> float | None:
-        free = np.flatnonzero(self.status == IDLE)
+        free = np.flatnonzero(self._free_mask())
         if len(free) == 0:
             return None
         g = self.node[free]
@@ -926,6 +950,7 @@ class LiveEngine:
         if self._should_be_online(v):
             self.status[v] = IDLE
             self.idle_since[v] = self.t
+            self._repo_next[v] = self.t
         else:
             self._go_offline(v)
 
@@ -966,6 +991,9 @@ class LiveEngine:
         self.status[v] = IDLE
         self.online_since[v] = self.t
         self.idle_since[v] = self.t
+        self._repo_next[v] = self.t
+        self._repo_spell[v] = 0
+        self._repo_last[v] = -1
 
     def _go_offline(self, v: int) -> None:
         if not np.isnan(self.online_since[v]):
@@ -987,10 +1015,13 @@ class LiveEngine:
             v = int(v)
             fresh = self.override[v] < 0 and bool(self.dr.shift_start[v, s])
             self._go_online(v, at_home=fresh)
-        for v in np.flatnonzero(((st == IDLE) | (st == OFFERED)) & ~desired):
+        for v in np.flatnonzero(((st == IDLE) | (st == OFFERED) | (st == REPOSITIONING))
+                                & ~desired):
             v = int(v)
             if self.status[v] == OFFERED:
                 self._withdraw_offer(v)
+            elif self.status[v] == REPOSITIONING:
+                self._stop_move(v, "shift")
             self._go_offline(v)
 
     def set_online(self, driver_id, online: bool) -> dict:
@@ -1001,9 +1032,11 @@ class LiveEngine:
         st = self.status[v]
         if on and st == OFFLINE:
             self._go_online(v, at_home=False)
-        elif not on and st in (IDLE, OFFERED):
+        elif not on and st in (IDLE, OFFERED, REPOSITIONING):
             if st == OFFERED:
                 self._withdraw_offer(v)
+            elif st == REPOSITIONING:
+                self._stop_move(v, "offline")
             self._go_offline(v)
         return self.persona(v)
 
@@ -1077,12 +1110,15 @@ class LiveEngine:
         return out
 
     def _dispatch(self) -> None:
-        """One round: every waiting ride, every free driver, one call to the rule."""
-        if not self._waiting or not (self.status == IDLE).any():
-            return
-        rows = sorted(self._waiting.values(), key=lambda r: (r.requested_at, r.id))
-        cols = np.flatnonzero(self.status == IDLE)
-        self._dispatch_round(rows, cols, self._profile_now())
+        """One round: every waiting ride, every free driver, one call to the rule;
+        then drivers the rule left free may be repositioned (dispatch goes first)."""
+        free = self._free_mask()
+        if self._waiting and free.any():
+            rows = sorted(self._waiting.values(), key=lambda r: (r.requested_at, r.id))
+            cols = np.flatnonzero(free)
+            self._dispatch_round(rows, cols, self._profile_now())
+        if self._repo_policy is not None:
+            self._reposition_round()
 
     def _dispatch_round(self, rows: list, cols: np.ndarray, p: int) -> None:
         ctx, state, hours = self._context(rows, cols, p)
@@ -1162,6 +1198,8 @@ class LiveEngine:
 
     # ------------------------------------------------------------------
     def _make_offer(self, ride: Ride, v: int, decision_id: int, p: int) -> None:
+        if self.status[v] == REPOSITIONING:
+            self._stop_move(v, "offer", ride.id)
         g, o, d = int(self.node[v]), ride.o, ride.d
         pickup_min = float(self.tau[g, o, p]) * self.traffic
         trip_min = float(self.tau[o, d, p]) * self.traffic + ride.extra_min
@@ -1192,7 +1230,13 @@ class LiveEngine:
 
     def _start_trip(self, ride: Ride, v: int, p: int, decision_id, kind: str,
                     offer: Offer | None = None) -> None:
+        if self.status[v] == REPOSITIONING:      # a ride interrupts a move, where the car is
+            self._stop_move(v, "ride", ride.id)
+        self._repo_spell[v] = 0
+        self._repo_last[v] = -1
         g, o, d = int(self.node[v]), ride.o, ride.d
+        self._pick[0] += float(self.graph.dist[g, o])
+        self._pick[1] += 1
         if offer is not None:
             pickup_min, trip_min = offer.pickup_min, offer.trip_min
             u, slots = offer.utility, offer.slots
@@ -1285,6 +1329,7 @@ class LiveEngine:
         if self._should_be_online(v):
             self.status[v] = IDLE
             self.idle_since[v] = self.t
+            self._repo_next[v] = self.t
         else:
             self._go_offline(v)
         self._finish(ride)
@@ -1341,6 +1386,7 @@ class LiveEngine:
             text = (f"{name} declined ride #{ride.id}" if how == "declined"
                     else f"{name} let the offer for ride #{ride.id} run out")
             self._event("declined", ride, v, offer.decision_id, text=text)
+        self._repo_next[v] = self.t
         if self.t >= ride.expires_at - 1e-9:
             ride.status = "searching"
             self._expire(ride)
@@ -1534,6 +1580,369 @@ class LiveEngine:
         return self._decisions[did]
 
     # ==================================================================
+    # repositioning: where a free driver waits (fairfare.reposition)
+    # ==================================================================
+    def _repo_setup(self) -> None:
+        from ..reposition import core as RC
+        from ..reposition import sim as RS
+
+        n = self.n
+        self.repo_mode = "off"
+        self._repo_policy = None
+        self._repo_move: list = [None] * n
+        self._repo_token = np.zeros(n, np.int64)
+        self._repo_next = np.zeros(n)
+        self._repo_spell = np.zeros(n, np.int64)
+        self._repo_last = np.full(n, -1, np.int64)
+        self._repo_log: OrderedDict[int, dict] = OrderedDict()
+        self._repo_moves: deque = deque(maxlen=60)
+        self._next_repo_id = 1
+        self._repo_rng = np.random.default_rng([self.seed, 41])
+        self._repo_stats = {"started": 0, "arrived": 0, "interrupted": 0, "cancelled": 0,
+                            "decisions": 0, "stays": 0, "km": 0.0, "minutes": 0.0,
+                            "cost": 0.0}
+        self._acc = {"idle": 0.0, "online": 0.0}
+        self._cov = [0, 0]
+        self._pick = [0.0, 0]
+        self._repo_left = RS.left_slots(self.dr.online)
+        cfg = RC.config_for_city(self.rt.meta, self.max_pickup_km)
+        self._repo_table, self._repo_meta = None, None
+        try:
+            probe = RC.RepositionWorld.from_scenario(self.sc, self.du.tt, cfg)
+            _q, meta = RS.load_table(self.rt.models_dir, probe)
+            cfg = RC.RepositionConfig.from_dict(meta.get("config") or {})
+            world = RC.RepositionWorld.from_scenario(self.sc, self.du.tt, cfg)
+            self._repo_table, self._repo_meta = RS.load_table(self.rt.models_dir, world)
+        except (FileNotFoundError, ValueError, OSError, KeyError):
+            world = RC.RepositionWorld.from_scenario(self.sc, self.du.tt, cfg)
+        self._repo_cfg = cfg
+        self._repo_world = world
+
+    def set_reposition(self, mode) -> None:
+        """Choose the repositioning mode: off, rl, demand or random. Moves already
+        under way finish; new decisions follow the new mode."""
+        from ..reposition import core as RC
+        if mode not in RC.MODES:
+            raise BadRequest(f"Unknown repositioning mode {mode!r}; use one of "
+                             f"{', '.join(RC.MODES)}.")
+        if mode == "rl" and self._repo_table is None:
+            raise BadRequest("There is no trained repositioning table for this city; train "
+                             "it with `python -m fairfare.reposition.train <city>`.")
+        self._repo_policy = RC.make_policy(mode, self._repo_cfg, table=self._repo_table)
+        self.repo_mode = mode
+
+    def _accumulate(self, dt: float) -> None:
+        st = self.status
+        self._acc["idle"] += dt * int((st == IDLE).sum())
+        self._acc["online"] += dt * int((st != OFFLINE).sum())
+
+    def _left_slots(self, v: int) -> int:
+        """Slots left in the driver's shift from now (a forced-online driver: 3 h)."""
+        if self.override[v] == 1:
+            return 36
+        s = self._slot_now()
+        end = (s + int(self._repo_left[v, s])) * self.slot_s
+        return max(0, int(math.ceil((end - self.t) / self.slot_s - 1e-9)))
+
+    def _reposition_round(self) -> None:
+        from ..reposition import core as RC
+
+        st = self.status
+        cand = [int(v) for v in np.flatnonzero(st == IDLE)
+                if self.offer_of[v] < 0 and self._repo_next[v] <= self.t + 1e-9
+                and self._should_be_online(int(v))]
+        if not cand:
+            return
+        w = self._repo_world
+        slot = self._slot_now()
+        p = int(self.tl.profile[slot])
+        h = int(self.tl.hour_index[slot])
+        free = self._free_mask()
+        where = self.node.copy()
+        for v in np.flatnonzero(st == REPOSITIONING):
+            where[v] = self._repo_move[int(v)]["dest"]
+        counts = np.bincount(where[free], minlength=w.K).astype(float)
+        lam = w.forecast.per_hour(h)
+        dem_all = w.kernel @ lam
+        Dk = dem_all * (self.slot_minutes / 60.0)
+        Sk = w.kernel @ counts
+        secs = self.online_seconds()
+        hours = secs / 3600.0
+        so_far = np.ceil(secs / self.slot_s - 1e-9)
+        d_rate = RC.rate_deficits(self.cum_utility, hours, self.min_hours_rate)
+        d_busy = RC.busy_deficits(self.busy_slots, so_far, hours, self.min_hours_rate)
+        for v in cand:
+            g = int(self.node[v])
+            opp_all = Dk / (np.maximum(Sk - w.kernel[:, g], 0.0) + 1.0)
+            obs = w.observe(g, p, h, self._left_slots(v), float(d_rate[v]), float(d_busy[v]),
+                            counts, last_from=int(self._repo_last[v]),
+                            moves_in_spell=int(self._repo_spell[v]), traffic=self.traffic,
+                            lam_hour=lam, opp_all=opp_all, demand_all=dem_all)
+            a, info = self._repo_policy.choose(obs, self._repo_rng)
+            dec = self._repo_decision(v, obs, int(a), info, float(d_rate[v]),
+                                      float(d_busy[v]), counts)
+            self._repo_stats["decisions"] += 1
+            if a > 0:
+                z = int(obs.dests[a])
+                self._start_move(v, z, p, dec)
+                counts[g] -= 1
+                counts[z] += 1
+                Sk += w.kernel[:, z] - w.kernel[:, g]
+            else:
+                self._repo_stats["stays"] += 1
+                self._repo_next[v] = self.t + self.slot_s
+
+    def _repo_decision(self, v, obs, a, info, d_rate, d_busy, counts) -> dict:
+        from ..reposition import core as RC
+
+        did = self._next_repo_id
+        self._next_repo_id += 1
+        q = info.get("q")
+        visits = info.get("visits")
+        if q is not None and visits is None and self._repo_table is not None:
+            visits = [int(x) for x in self._repo_table.N[obs.state]]
+        names = self.zone_names
+        opts = []
+        for j, z in enumerate(obs.dests):
+            if z < 0:
+                continue
+            opts.append({"action": "stay" if j == 0 else "move", "zone": int(z),
+                         "name": names[int(z)], "km": _num(obs.km[j], 2),
+                         "minutes": _num(obs.minutes[j], 1), "cost": _num(obs.cost[j], 2),
+                         "demand": _num(obs.demand[j], 3),
+                         "opportunity": _num(obs.opp[j], 4),
+                         "q": _num(q[j], 4) if q is not None else None,
+                         "visits": int(visits[j]) if visits is not None else None,
+                         "feasible": bool(obs.mask[j]), "chosen": j == a})
+        z_to = int(obs.dests[a])
+        b = obs.buckets
+        state = {"zone": int(b[0]), "zone_name": names[int(b[0])],
+                 "time_block": int(b[1]), "demand_gap": int(b[2]), "gap": _num(obs.gap, 3),
+                 "rate": int(b[3]), "busy": int(b[4]), "hours_left": int(b[5]),
+                 "rate_deficit": _num(d_rate, 3), "busy_deficit": _num(d_busy, 3),
+                 "labels": {"demand_gap": ["no better zone", "a better zone near",
+                                           "a much better zone near"][int(b[2])],
+                            "rate": ["ahead", "on par", "behind"][int(b[3])],
+                            "busy": ["ahead", "on par", "behind"][int(b[4])],
+                            "hours_left": ["under 1 h", "1 to 3 h", "3 h or more"][int(b[5])],
+                            "time_block": self._block_label(int(b[1]))}}
+        dec = {"id": did, "t": _num(self.t, 1), "clock": self.clock_str(), "driver_id": int(v),
+               "name": self.names[v], "group": int(self.group[v]), "mode": self.repo_mode,
+               "action": "move" if a > 0 else "stay", "from_zone": int(obs.zone),
+               "from_name": names[int(obs.zone)], "to_zone": z_to, "to_name": names[z_to],
+               "km": _num(obs.km[a], 2), "minutes": _num(obs.minutes[a], 1),
+               "reason": self._repo_reason(v, obs, a, info, counts, b),
+               "state": state, "options": opts,
+               "outcome": "moving" if a > 0 else "stayed", "ride_id": None, "arrive_t": None,
+               # internal (not in the public shape)
+               "_a": a, "_spell": int(self._repo_spell[v]) + (1 if a > 0 else 0),
+               "_frac": 0.0, "_cost": 0.0, "_end": None, "_km": float(obs.km[a])}
+        self._repo_log[did] = dec
+        while len(self._repo_log) > self.decisions_keep:
+            self._repo_log.popitem(last=False)
+        _ = RC
+        return dec
+
+    @staticmethod
+    def _block_label(tb: int) -> str:
+        day = "weekend" if tb >= 6 else "weekday"
+        h0 = (tb % 6) * 4
+        return f"{day} {h0:02d}:00-{h0 + 4:02d}:00"
+
+    def _repo_reason(self, v, obs, a, info, counts, b) -> str:
+        nm = short_name(self.names[v])
+        here = self.zone_names[int(obs.zone)]
+        z = int(obs.dests[a])
+        there = self.zone_names[z]
+        mode = self.repo_mode
+        moves = [j for j in range(1, len(obs.dests)) if obs.mask[j]]
+        dem_here = float(obs.demand[0])
+        if mode == "rl":
+            q = info.get("q") or []
+            if info.get("reason") == "unfamiliar":
+                return (f"The learned table kept {nm} in {here}: this situation was rarely seen "
+                        f"in training, so the table is not trusted here and staying is the safe "
+                        f"choice.")
+            fair = ""
+            if b[3] == 2:
+                fair = f"; {first_name(nm)} is behind the fleet on value per hour"
+            elif b[4] == 2:
+                fair = f"; {first_name(nm)} has had less work than the fleet for the hours online"
+            if a > 0:
+                return (f"The learned table sent {nm} from {here} to {there} "
+                        f"({obs.km[a]:.1f} km, {obs.minutes[a]:.0f} min): moving there scores "
+                        f"{q[a]:.2f} against {q[0]:.2f} for staying. Forecast {obs.demand[a]:.1f} "
+                        f"requests an hour near {there} against {dem_here:.1f} near {here}"
+                        f"{fair}.")
+            trusted = [j for j in moves if j not in (info.get("gated") or [])]
+            if not trusted:
+                return (f"The learned table kept {nm} in {here}: no move fits (distance, "
+                        f"travel time, shift end or the limit of moves between trips).")
+            j = max(trusted, key=lambda k: q[k])
+            return (f"The learned table kept {nm} in {here}: staying scores {q[0]:.2f}, the "
+                    f"best move ({self.zone_names[int(obs.dests[j])]}) {q[j]:.2f}{fair}.")
+        if mode == "demand":
+            if a > 0:
+                return (f"The highest-demand rule sent {nm} from {here} to {there}: forecast "
+                        f"{obs.demand[a]:.1f} requests an hour nearby against {dem_here:.1f} "
+                        f"near {here}.")
+            return (f"The highest-demand rule kept {nm} in {here}: no zone in reach has "
+                    f"{100 * (self._repo_cfg.demand_margin - 1):.0f}% more forecast demand "
+                    f"nearby.")
+        n_opt = 1 + len(moves)
+        if a > 0:
+            return f"The random rule sent {nm} to {there}, picked at random among {n_opt} options."
+        return f"The random rule kept {nm} in {here}, picked at random among {n_opt} options."
+
+    def _start_move(self, v: int, z: int, p: int, dec: dict) -> None:
+        g = int(self.node[v])
+        minutes = max(float(self.tau[g, z, p]) * self.traffic, 0.5)
+        start = self._position(v)[:2]
+        end = self.zones.random_point(z, (self.seed, 51, v, dec["id"]))
+        t1 = self.t + minutes * 60.0
+        self._repo_token[v] += 1
+        tok = int(self._repo_token[v])
+        self._repo_move[v] = {"id": dec["id"], "from": g, "dest": z,
+                              "km": float(self.graph.dist[g, z]), "minutes": minutes,
+                              "t0": self.t, "t1": t1}
+        self.status[v] = REPOSITIONING
+        self._set_path(v, geo.l_path(start, end, self.rotation), self.t, t1)
+        self._push(self.t + minutes * 30.0, P_DROPOFF, "repo_mid", (v, tok))
+        self._push(t1, P_DROPOFF, "repo_arrive", (v, tok))
+        self._repo_spell[v] += 1
+        self._repo_last[v] = g
+        dec["arrive_t"] = _num(t1, 1)
+        dec["minutes"] = _num(minutes, 1)
+        self._repo_stats["started"] += 1
+        self._repo_moves.append(dec["id"])
+        self._repo_event("reposition", v, dec["id"],
+                         f"{short_name(self.names[v])} is repositioning from "
+                         f"{self.zone_names[g]} to {self.zone_names[z]} "
+                         f"({float(self.graph.dist[g, z]):.1f} km, {minutes:.0f} min)")
+
+    def _on_repo_mid(self, v: int, tok: int) -> None:
+        if self._repo_token[v] == tok and self.status[v] == REPOSITIONING:
+            self.node[v] = self._repo_move[v]["dest"]
+
+    def _end_move(self, v: int, outcome: str, frac: float, ride_id=None) -> dict:
+        mv = self._repo_move[v]
+        dec = self._repo_log.get(mv["id"])
+        frac = min(max(float(frac), 0.0), 1.0)
+        cost = frac * mv["km"] * self._repo_world.fare_per_km
+        s = self._repo_stats
+        s["km"] += frac * mv["km"]
+        s["minutes"] += frac * mv["minutes"]
+        s["cost"] += cost
+        if dec is not None:
+            dec.update(outcome=outcome, ride_id=ride_id, _frac=frac, _cost=cost, _end=self.t)
+        self._repo_move[v] = None
+        self._repo_token[v] += 1
+        return mv
+
+    def _on_repo_arrive(self, v: int, tok: int) -> None:
+        if self._repo_token[v] != tok or self.status[v] != REPOSITIONING:
+            return
+        path = self.path[v]
+        mv = self._end_move(v, "arrived", 1.0)
+        self.lat[v], self.lon[v] = path.end
+        if path.bearings:
+            self.bearing[v] = path.bearings[-1]
+        self.path[v] = None
+        self.node[v] = mv["dest"]
+        self.status[v] = IDLE
+        self.idle_since[v] = self.t
+        self._repo_next[v] = self.t + self._repo_cfg.dwell_slots * self.slot_s
+        self._repo_stats["arrived"] += 1
+        self._repo_event("reposition_arrived", v, mv["id"],
+                         f"{short_name(self.names[v])} arrived in "
+                         f"{self.zone_names[mv['dest']]} and waits there for a ride")
+
+    def _stop_move(self, v: int, outcome: str, ride_id=None) -> None:
+        """A ride, an offer, the shift end or going offline stops a move where the car is."""
+        mv = self._repo_move[v]
+        lat, lon, brg = self._position(v)
+        span = max(mv["t1"] - mv["t0"], 1e-9)
+        self._end_move(v, outcome, (self.t - mv["t0"]) / span, ride_id)
+        self.lat[v], self.lon[v], self.bearing[v] = lat, lon, brg
+        self.path[v] = None
+        self.status[v] = IDLE
+        self.idle_since[v] = self.t
+        self._repo_next[v] = self.t
+        key = "interrupted" if outcome in ("ride", "offer") else "cancelled"
+        self._repo_stats[key] += 1
+        why = REPO_STOP_WHY.get(outcome, outcome)
+        self._repo_event("reposition_stopped", v, mv["id"],
+                         f"{short_name(self.names[v])} stopped repositioning to "
+                         f"{self.zone_names[mv['dest']]}: {why}", ride_id=ride_id)
+
+    def _repo_event(self, kind, v, decision_id, text, ride_id=None) -> None:
+        self._events.append({"kind": kind, "ride_id": ride_id, "driver_id": int(v),
+                             "decision_id": decision_id, "manual": bool(self.manual[v]),
+                             "t": _num(self.t, 1), "clock": self.clock_str(), "text": text})
+
+    def _coverage_demand(self) -> float | None:
+        w = self._repo_world
+        lam = w.forecast.per_hour(int(self.tl.hour_index[self._slot_now()]))
+        tot = float(lam.sum())
+        free = np.flatnonzero(self._free_mask())
+        if tot <= 0:
+            return None
+        if not len(free):
+            return 0.0
+        zones = np.unique(self.node[free])
+        reach = (self.graph.dist[zones, :] <= self.max_pickup_km).any(axis=0)
+        return float(lam[reach].sum() / tot)
+
+    def reposition_stats(self) -> dict:
+        s = self._repo_stats
+        share = self._acc["idle"] / self._acc["online"] if self._acc["online"] > 0 else None
+        return {"mode": self.repo_mode, "moving": int((self.status == REPOSITIONING).sum()),
+                "started": s["started"], "arrived": s["arrived"],
+                "interrupted": s["interrupted"], "cancelled": s["cancelled"],
+                "decisions": s["decisions"], "stays": s["stays"], "km": _num(s["km"], 2),
+                "minutes": _num(s["minutes"], 1), "cost": _num(s["cost"], 2),
+                "idle_share": _num(share, 4),
+                "idle_min_per_hour": _num(60.0 * share, 2) if share is not None else None,
+                "coverage_requests": (_num(self._cov[0] / self._cov[1], 4)
+                                      if self._cov[1] else None),
+                "coverage_demand": _num(self._coverage_demand(), 4),
+                "avg_pickup_km": (_num(self._pick[0] / self._pick[1], 3)
+                                  if self._pick[1] else None)}
+
+    def _repo_public(self, dec: dict) -> dict:
+        return {k: v for k, v in dec.items() if not k.startswith("_")}
+
+    def reposition_decision(self, decision_id) -> dict:
+        try:
+            did = int(decision_id)
+        except (TypeError, ValueError):
+            raise NotFound(f"There is no repositioning decision {decision_id!r}.") from None
+        if did not in self._repo_log:
+            raise NotFound(f"There is no repositioning decision #{did} (the last "
+                           f"{self.decisions_keep} are kept).")
+        return self._repo_public(self._repo_log[did])
+
+    def _repo_model(self) -> dict | None:
+        m = self._repo_meta
+        if not m:
+            return None
+        return {k: m.get(k) for k in ("episodes", "states_visited", "states_total",
+                                      "pairs_visited", "trained_on", "created", "dispatcher")}
+
+    def reposition_info(self) -> dict:
+        from ..reposition import core as RC
+        trained = self._repo_table is not None
+        return {"mode": self.repo_mode, "trained": trained, "model": self._repo_model(),
+                "modes": [{"id": m, "name": RC.MODE_NAMES[m],
+                           "available": m != "rl" or trained} for m in RC.MODES]}
+
+    def reposition_view(self, limit: int = 40) -> dict:
+        ids = [i for i in reversed(self._repo_moves) if i in self._repo_log][:int(limit)]
+        return {"mode": self.repo_mode, "trained": self._repo_table is not None,
+                "model": self._repo_model(), "stats": self.reposition_stats(),
+                "decisions": [self._repo_public(self._repo_log[i]) for i in ids]}
+
+    # ==================================================================
     # algorithms
     # ==================================================================
     def set_algorithm(self, algo_id: str) -> None:
@@ -1650,7 +2059,18 @@ class LiveEngine:
                           "earnings": _num(self.earned[v] - self.day_earned0[v], 2),
                           "trips": int(self.trips_done[v] - self.day_trips0[v])},
                 "fleet": self._display_rates(secs), "offer": offer, "ride": ride,
-                "recent": list(self.recent[v])}
+                "recent": list(self.recent[v]), "reposition": self._persona_move(v)}
+
+    def _persona_move(self, v: int) -> dict | None:
+        mv = self._repo_move[v]
+        if mv is None or self.status[v] != REPOSITIONING:
+            return None
+        dec = self._repo_log.get(mv["id"], {})
+        return {"decision_id": mv["id"], "from_name": self.zone_names[mv["from"]],
+                "to_name": self.zone_names[mv["dest"]], "to_zone": int(mv["dest"]),
+                "km": _num(mv["km"], 2), "minutes": _num(mv["minutes"], 1),
+                "eta_min": _num(max(0.0, (mv["t1"] - self.t) / 60.0), 1),
+                "reason": dec.get("reason", "")}
 
     def personas(self) -> list:
         return [self.persona(v) for v in self.persona_ids]
@@ -1670,7 +2090,8 @@ class LiveEngine:
                 "dispatch_interval_s": self.dispatch_interval_s,
                 "offer_timeout_s": self.offer_timeout_s,
                 "suggested_pickup": self.suggested_pickup(),
-                "driver_share": self.driver_share, **self._time_info()}
+                "driver_share": self.driver_share, "reposition": self.reposition_info(),
+                **self._time_info()}
 
     def _time_info(self) -> dict:
         """Which local time the session started at and which days of data it replays."""
@@ -1815,7 +2236,8 @@ class LiveEngine:
                                if r.status in ("searching", "offered"))),
             "online": int((st != OFFLINE).sum()),
             "busy": int(((st == TO_PICKUP) | (st == ON_TRIP)).sum()),
-            "scatter": scatter, "history": list(self._history)})
+            "scatter": scatter, "history": list(self._history),
+            "reposition": self.reposition_stats()})
         return out
 
     def tick(self, include_metrics: bool | None = None) -> dict:
@@ -1839,9 +2261,15 @@ class LiveEngine:
             include_metrics = now - self._last_metrics >= 1.0
             if include_metrics:
                 self._last_metrics = now
+        repos = []
+        for v in np.flatnonzero(self.status == REPOSITIONING):
+            mv = self._repo_move[int(v)]
+            if mv is None or self.path[v] is None:
+                continue
+            repos.append([int(v), int(mv["dest"]), self.path[v].coords(), _num(mv["t1"], 1)])
         return {"type": "tick", "t": _num(self.t, 1), "clock": self.clock_str(),
                 "speed": self.speed, "running": self.running, "algorithm": self.algo_id,
-                "drivers": drivers, "rides": rides,
+                "drivers": drivers, "rides": rides, "repositions": repos,
                 "metrics": self.metrics() if include_metrics else None,
                 "events": self.drain_events()}
 
@@ -1879,7 +2307,7 @@ class LiveEngine:
 
     def _story_decisions(self, ride: Ride):
         """What kang and ours would each do with this ride, on the same snapshot."""
-        cols = np.flatnonzero(self.status == IDLE)
+        cols = np.flatnonzero(self._free_mask())
         p = self._profile_now()
         ctx, state, hours = self._context([ride], cols, p)
         views, notes = {}, []
@@ -1950,7 +2378,7 @@ class LiveEngine:
     def _status_note(self, v: int) -> str | None:
         st = int(self.status[v])
         nm = first_name(self.names[v])
-        if st == IDLE:
+        if st in (IDLE, REPOSITIONING):
             return None
         if st == OFFLINE:
             return f"{nm} is offline right now."
@@ -1970,7 +2398,8 @@ class LiveEngine:
 
     def _story_choice(self) -> dict:
         ramesh, suresh = self.persona_ids[0], self.persona_ids[1]
-        free = [v for v in (ramesh, suresh) if self.status[v] == IDLE]
+        fm = self._free_mask()
+        free = [v for v in (ramesh, suresh) if fm[v]]
         focus = free or [ramesh, suresh]
         pos = {v: self._position(v)[:2] for v in focus}
         pick = min(self.places, key=lambda pl: max(
@@ -1998,7 +2427,7 @@ class LiveEngine:
     def _story_rush(self) -> dict:
         self.set_traffic(1.6)
         self.set_surge(1.5)
-        free = np.flatnonzero(self.status == IDLE)
+        free = np.flatnonzero(self._free_mask())
 
         def closeness(pl):          # mean pickup distance of the two nearest free drivers
             if not len(free):
@@ -2048,7 +2477,7 @@ class LiveEngine:
         rate = (f"{self._money(state.cum_utility[mohan] / h)} of value an hour so far"
                 if h > 0.05 else "no trip value yet")
         st = int(self.status[mohan])
-        if st == IDLE:
+        if st in (IDLE, REPOSITIONING):
             idle = max(0.0, (self.t - float(self.idle_since[mohan])) / 60.0)
             if idle < 1.0:                # a session starts him on a fresh shift
                 first = (f"{nm} has just started a shift in {self.zone_names[zone]}, a quiet "

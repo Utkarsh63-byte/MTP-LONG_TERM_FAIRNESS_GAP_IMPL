@@ -43,7 +43,7 @@ LOG = logging.getLogger("fairfare.api")
 # (1 trip in 54 h), and in synthetic Bengaluru evening jams keep part-timers behind
 # until late in the week (0.71 at the demo hour), so both are better second acts.
 DEFAULT_PREFERENCE = ("nyc", "chicago", "bengaluru")
-CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge")
+CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge", "reposition")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 NO_CITY = ("No city bundle is built yet; build one with "
            "`python -m fairfare.cities build nyc` and restart the server.")
@@ -226,6 +226,7 @@ class AppState:
         self.manual_refs: Counter = Counter()
         self.learn_cache = None
         self._last_persona = 0.0
+        self.reposition = "off"          # kept across restarts (where the city allows it)
 
     # -- cities ---------------------------------------------------------
     def meta(self, cid: str) -> dict:
@@ -328,8 +329,20 @@ class AppState:
         self.runtimes[cid] = rt
         return rt
 
-    def _make_engine(self, cid: str, algorithm: str, speed: float) -> LiveEngine:
-        return LiveEngine(self.runtime(cid), algorithm, speed=speed)
+    def has_reposition_table(self, cid: str) -> bool:
+        return (self.cities[cid]["models_dir"] / "reposition.npz").exists()
+
+    def _make_engine(self, cid: str, algorithm: str, speed: float,
+                     reposition: str = "off") -> LiveEngine:
+        if reposition == "rl" and not self.has_reposition_table(cid):
+            reposition = "off"
+        eng = LiveEngine(self.runtime(cid), algorithm, speed=speed, reposition="off")
+        if reposition != "off":
+            try:
+                eng.set_reposition(reposition)
+            except EngineError:
+                pass
+        return eng
 
     async def _build(self, cid: str, algorithm: str | None = None,
                      speed: float | None = None) -> LiveEngine:
@@ -344,7 +357,8 @@ class AppState:
             self.target = {"city": cid, "algorithm": algorithm, "speed": float(speed)}
             await self.broadcast_session()
             try:
-                eng = await asyncio.to_thread(self._make_engine, cid, algorithm, float(speed))
+                eng = await asyncio.to_thread(self._make_engine, cid, algorithm, float(speed),
+                                              self.reposition)
             finally:
                 self.loading = False
                 self.target = None
@@ -419,7 +433,16 @@ class AppState:
                 "driver_share": float((m.get("tariff") or {}).get(
                     "driver_share", LiveEngine.default_driver_share)),
                 "timezone": win.timezone, "local_start": win.local,
-                "data_window": [win.start, win.end]}
+                "data_window": [win.start, win.end],
+                "reposition": self.placeholder_reposition(cid)}
+
+    def placeholder_reposition(self, cid: str) -> dict:
+        from ..reposition import core as RC
+        trained = self.has_reposition_table(cid)
+        mode = self.reposition if (self.reposition != "rl" or trained) else "off"
+        return {"mode": mode, "trained": trained, "model": None,
+                "modes": [{"id": m, "name": RC.MODE_NAMES[m],
+                           "available": m != "rl" or trained} for m in RC.MODES]}
 
     def session_payload(self) -> dict | None:
         if self.engine is None:
@@ -663,6 +686,13 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
             if isinstance(speed, bool) or not isinstance(speed, (int, float)) \
                     or not 0 < float(speed) <= 3600:
                 raise HTTPException(400, "Speed must be a number between 0 and 3600.")
+        repo = body.get("reposition")
+        if repo is not None:
+            from ..reposition.core import MODES as REPO_MODES
+            if repo not in REPO_MODES:
+                raise HTTPException(400, f"Repositioning must be one of "
+                                         f"{', '.join(REPO_MODES)}.")
+            state.reposition = repo
         try:
             await state.build(cid, algo, None if speed is None else float(speed))
         except FileNotFoundError as e:
@@ -693,6 +723,9 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
             eng.set_traffic(value)
         elif action == "surge":
             eng.set_surge(value)
+        elif action == "reposition":
+            eng.set_reposition(value)
+            state.reposition = eng.repo_mode
         else:
             raise HTTPException(400, f"Unknown action '{action}'; use one of "
                                      f"{', '.join(CONTROL_ACTIONS)}.")
@@ -776,6 +809,23 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
     @app.get("/api/decisions/{decision_id}")
     async def decision(decision_id: str):
         return (await state.ensure_engine()).decision(decision_id)
+
+    # -- repositioning --------------------------------------------------
+    @app.get("/api/repositioning")
+    async def repositioning(limit: int = 40):
+        return _clean((await state.ensure_engine()).reposition_view(max(1, min(limit, 200))))
+
+    @app.get("/api/repositioning/decisions/{decision_id}")
+    async def reposition_decision(decision_id: str):
+        return _clean((await state.ensure_engine()).reposition_decision(decision_id))
+
+    @app.get("/api/repositioning/results/{city_id}")
+    async def reposition_results(city_id: str):
+        f = state._results_path(city_id, "repositioning.json")
+        if not f.exists():
+            raise HTTPException(404, f"No repositioning results for {city_id} yet; run "
+                                     f"`python -m fairfare.reposition.experiments {city_id}`.")
+        return _clean(json.loads(f.read_text()))
 
     # -- offline results, learn, stories --------------------------------
     @app.get("/api/compare/{city_id}")

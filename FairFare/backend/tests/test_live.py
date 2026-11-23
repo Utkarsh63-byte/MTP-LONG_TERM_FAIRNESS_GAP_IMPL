@@ -15,7 +15,7 @@ SESSION_KEYS = {"city", "city_name", "algorithm", "algorithm_name", "speed", "ru
                 "loading", "t", "clock", "sim_iso", "currency", "traffic", "surge",
                 "persona_ids", "demo_start_t", "n_drivers", "dispatch_interval_s",
                 "offer_timeout_s", "suggested_pickup", "driver_share", "timezone",
-                "local_start", "data_window"}
+                "local_start", "data_window", "reposition"}
 QUOTE_KEYS = {"fare", "currency", "distance_km", "duration_min", "pickup_eta_min",
               "traffic_factor", "pickup", "dropoff", "pickup_zone", "dropoff_zone",
               "dropoff_outside_km", "driver_pay", "driver_share"}
@@ -27,7 +27,7 @@ CARD_KEYS = {"id", "name", "car", "colour", "plate", "rating", "lat", "lon", "be
              "group"}
 PERSONA_KEYS = {"id", "name", "persona", "group", "group_name", "online", "manual",
                 "status", "lat", "lon", "bearing", "car", "week", "today", "fleet",
-                "offer", "ride", "recent"}
+                "offer", "ride", "recent", "reposition"}
 WEEK_KEYS = {"hours", "earnings", "rate", "busy_share", "trips", "scheduled_hours"}
 TODAY_KEYS = {"hours", "earnings", "trips"}
 FLEET_KEYS = {"rate_avg", "rate_ft", "rate_pt"}
@@ -47,12 +47,14 @@ CANDIDATE_KEYS = {"driver_id", "name", "group", "pickup_km", "pickup_min", "valu
 METRICS_KEYS = {"rate_ratio", "rate_ft", "rate_pt", "rate_var", "rate_within",
                 "rate_between", "gini_rate", "util_var", "idle_now", "avg_wait_min",
                 "service_rate", "total_value", "served", "expired", "waiting", "online",
-                "busy", "scatter", "history", "pay_ratio", "pay_ft", "pay_pt"}
+                "busy", "scatter", "history", "pay_ratio", "pay_ft", "pay_pt",
+                "reposition"}
 EVENT_KEYS = {"kind", "ride_id", "driver_id", "decision_id", "manual", "t", "clock", "text"}
 EVENT_KINDS = {"requested", "assigned", "offer", "accepted", "declined", "picked_up",
-               "completed", "expired", "cancelled"}
+               "completed", "expired", "cancelled", "reposition",
+               "reposition_arrived", "reposition_stopped"}
 TICK_KEYS = {"type", "t", "clock", "speed", "running", "algorithm", "drivers", "rides",
-             "metrics", "events"}
+             "metrics", "events", "repositions"}
 STORY_KEYS = {"name", "title", "text", "center", "t", "clock", "drivers", "rider",
               "decisions", "ride_id"}
 STORY_DRIVER_KEYS = {"id", "name", "group", "hours", "earnings", "rate", "busy_share",

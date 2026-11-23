@@ -423,6 +423,18 @@ Rules:
     a zone centre); drop-offs may be up to 30 km outside it, priced with 1.3 road km
     per straight-line km at the city's speed for that hour (`dropoff_outside_km`).
 
+15. **Repositioning** (`fairfare.reposition`, docs/REPOSITIONING.md). `LiveEngine(...,
+    reposition="off")`, `.set_reposition(mode)` with mode `off | rl | demand | random`
+    (`rl` needs `models_dir/reposition.npz`). After each dispatch round, drivers left
+    idle (online, no offer, not moving, at most once per 5 simulated minutes, 10
+    minutes after arriving) choose stay or one of the 6 nearest zones. Status
+    `repositioning` (tick code 5); a moving car stays available to the dispatcher (seen
+    in its origin zone until half way, then its destination); a ride or an offer
+    interrupts the move where the car is; a shift end or going offline stops it.
+    `.reposition_info()` (Session.reposition), `.reposition_stats()`
+    (Metrics.reposition), `.reposition_view()`, `.reposition_decision(id)`. With
+    repositioning off the engine behaves exactly as before.
+
 ### 6.3 Geometry (`engine/geometry.py`)
 
 Zone lookup (point in polygon), deterministic random points inside zones,
@@ -472,6 +484,9 @@ Errors: HTTP 4xx with `{"detail": "plain sentence"}`. Coordinates rounded to 5 d
 | GET | `/api/drivers` | `[DriverSummary]` for every driver (the Driver tab's picker) |
 | GET | `/api/suggestions?lat=&lon=&limit=4` | `[Suggestion]` computed from the trip data |
 | GET | `/api/reverse?lat=&lon=&city=` | `SearchResult` naming a tapped point (Photon reverse; offline: nearest place or zone) |
+| GET | `/api/repositioning?limit=40` | `RepositionView` |
+| GET | `/api/repositioning/decisions/{id}` | `RepositionDecision` |
+| GET | `/api/repositioning/results/{city}` | offline comparison (`data/results/<city>/repositioning.json`, 404 if not computed) |
 | POST | `/api/scenario/{name}` | `ramesh-or-suresh` \| `rush-hour` \| `mohan-waiting`; returns `Story` |
 | GET | `/` and any non-`/api` path | `frontend/dist/index.html` (SPA), static assets from `frontend/dist` |
 
@@ -524,6 +539,19 @@ Offer    {"id","ride_id","driver_id","decision_id","pickup":LatLon,"dropoff":Lat
           "dispatch_value","trip_value","deadhead_cost"}  // the rule's score: trip_value - deadhead_cost
 Quote and Ride also carry "dropoff_outside_km"; Quote "driver_pay","driver_share";
 Candidate also "pay_rate" ("rate" = value per hour).
+Repositioning (rule 15): Session.reposition = RepositionInfo {"mode","modes":[{"id","name","available"}],
+"trained","model"}; Persona.reposition = {"decision_id","from_name","to_name","to_zone","km",
+"minutes","eta_min","reason"}|null; Metrics.reposition = RepositionStats {"mode","moving","started",
+"arrived","interrupted","cancelled","decisions","stays","km","minutes","cost","idle_share",
+"idle_min_per_hour","coverage_requests","coverage_demand","avg_pickup_km"}; tick "repositions":
+[[driver_id, zone, [[lon,lat],...], arrive_t], ...]; Event kinds also "reposition",
+"reposition_arrived", "reposition_stopped" (decision_id = a repositioning decision);
+RepositionView {"mode","trained","model","stats","decisions"}; RepositionDecision {"id","t","clock",
+"driver_id","name","group","mode","action","from_zone","from_name","to_zone","to_name","km",
+"minutes","reason","state","options":[RepositionOption],"outcome","ride_id","arrive_t"};
+RepositionOption {"action","zone","name","km","minutes","cost","demand","opportunity","q","visits",
+"feasible","chosen"}. Control action "reposition" (value = mode); POST /api/session also takes
+"reposition".
 Metrics also "pay_ratio","pay_ft","pay_pt" (take-home pay per hour; "rate_*" = value).
 ResultRow also "pay_ratio","pay_ft","pay_pt","pay_total"; Compare frames also "pay_ratio".
 Decision {"id","t","clock","ride_id","algorithm","algorithm_name","chosen_driver_id",

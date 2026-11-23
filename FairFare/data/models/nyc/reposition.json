@@ -1,0 +1,345 @@
+{
+ "city": "nyc",
+ "episodes": 40,
+ "variants": 3,
+ "dispatcher": "ours",
+ "unit": "money",
+ "trained_on": [
+  "training week",
+  "seasonal-naive forecast week"
+ ],
+ "tables": "travel tables from trips before the test week (world and dispatcher)",
+ "forecast": "seasonal naive, 2 week(s) of lags of 168 h or more",
+ "refs": {
+  "trip_value": 11.152481594652992,
+  "rate_per_hour": 7.576242018333989,
+  "slot_minutes": 5.0
+ },
+ "config": {
+  "n_neighbours": 6,
+  "max_move_km": 5.0,
+  "max_move_min": 20.0,
+  "max_moves_per_spell": 3,
+  "dwell_slots": 2,
+  "gap_edges": [
+   1.25,
+   2.0
+  ],
+  "deficit_edge": 0.15,
+  "hours_edges": [
+   1.0,
+   3.0
+  ],
+  "kernel_km": null,
+  "forecast_weeks": 2,
+  "w_trip": 1.0,
+  "w_fair": 0.5,
+  "w_idle": 1.0,
+  "w_time": 1.0,
+  "w_dist": 1.0,
+  "w_opp": 0.5,
+  "w_shape": 1.0,
+  "gamma": 0.9,
+  "alpha_omega": 0.7,
+  "alpha_min": 0.05,
+  "epsilon_start": 0.4,
+  "epsilon_end": 0.05,
+  "episodes": 40,
+  "seed": 20260812,
+  "min_visits": 5,
+  "demand_margin": 1.2
+ },
+ "kernel_km": 1.1265380382537842,
+ "states_visited": 55148,
+ "states_total": 84564,
+ "pairs_visited": 212549,
+ "updates": 2414027,
+ "history": [
+  {
+   "episode": 1,
+   "epsilon": 0.4,
+   "mean_reward": -0.14848637196528455,
+   "moves": 16095,
+   "value": 80282.92159223557
+  },
+  {
+   "episode": 2,
+   "epsilon": 0.3888,
+   "mean_reward": -0.1533242233116723,
+   "moves": 15717,
+   "value": 80811.04304671288
+  },
+  {
+   "episode": 3,
+   "epsilon": 0.3776,
+   "mean_reward": -0.14949038130163875,
+   "moves": 15708,
+   "value": 80348.63068532944
+  },
+  {
+   "episode": 4,
+   "epsilon": 0.3663,
+   "mean_reward": -0.1539667384146949,
+   "moves": 16081,
+   "value": 80189.63046336174
+  },
+  {
+   "episode": 5,
+   "epsilon": 0.3551,
+   "mean_reward": -0.14830039639036904,
+   "moves": 15328,
+   "value": 81208.7930366993
+  },
+  {
+   "episode": 6,
+   "epsilon": 0.3439,
+   "mean_reward": -0.14110317136733033,
+   "moves": 15231,
+   "value": 80479.86175584793
+  },
+  {
+   "episode": 7,
+   "epsilon": 0.3327,
+   "mean_reward": -0.142640292732704,
+   "moves": 15427,
+   "value": 80199.98675346375
+  },
+  {
+   "episode": 8,
+   "epsilon": 0.3215,
+   "mean_reward": -0.1416175771022402,
+   "moves": 14795,
+   "value": 80737.85940170288
+  },
+  {
+   "episode": 9,
+   "epsilon": 0.3103,
+   "mean_reward": -0.14004461516219832,
+   "moves": 15019,
+   "value": 80014.06937646866
+  },
+  {
+   "episode": 10,
+   "epsilon": 0.299,
+   "mean_reward": -0.13882127249422974,
+   "moves": 15270,
+   "value": 80596.60453391075
+  },
+  {
+   "episode": 11,
+   "epsilon": 0.2878,
+   "mean_reward": -0.13345757519983725,
+   "moves": 14300,
+   "value": 80786.27007818222
+  },
+  {
+   "episode": 12,
+   "epsilon": 0.2766,
+   "mean_reward": -0.1304382255664544,
+   "moves": 14394,
+   "value": 80103.44832777977
+  },
+  {
+   "episode": 13,
+   "epsilon": 0.2654,
+   "mean_reward": -0.13114497911517126,
+   "moves": 14784,
+   "value": 80743.58164072037
+  },
+  {
+   "episode": 14,
+   "epsilon": 0.2542,
+   "mean_reward": -0.12644430552092448,
+   "moves": 13859,
+   "value": 81158.66937613487
+  },
+  {
+   "episode": 15,
+   "epsilon": 0.2429,
+   "mean_reward": -0.12298948298671963,
+   "moves": 13911,
+   "value": 81084.24630761147
+  },
+  {
+   "episode": 16,
+   "epsilon": 0.2317,
+   "mean_reward": -0.12260222556363634,
+   "moves": 14237,
+   "value": 80606.71287941933
+  },
+  {
+   "episode": 17,
+   "epsilon": 0.2205,
+   "mean_reward": -0.11576118219145408,
+   "moves": 13137,
+   "value": 80315.39875841141
+  },
+  {
+   "episode": 18,
+   "epsilon": 0.2093,
+   "mean_reward": -0.11522811723633634,
+   "moves": 13387,
+   "value": 80021.85743546486
+  },
+  {
+   "episode": 19,
+   "epsilon": 0.1981,
+   "mean_reward": -0.11326549893881363,
+   "moves": 13511,
+   "value": 80283.6401655674
+  },
+  {
+   "episode": 20,
+   "epsilon": 0.1869,
+   "mean_reward": -0.10608076550584308,
+   "moves": 12617,
+   "value": 81576.39294266701
+  },
+  {
+   "episode": 21,
+   "epsilon": 0.1756,
+   "mean_reward": -0.10556695863369858,
+   "moves": 12627,
+   "value": 80359.63581752777
+  },
+  {
+   "episode": 22,
+   "epsilon": 0.1644,
+   "mean_reward": -0.10381316007367207,
+   "moves": 12805,
+   "value": 80912.57643175125
+  },
+  {
+   "episode": 23,
+   "epsilon": 0.1532,
+   "mean_reward": -0.09728430596864529,
+   "moves": 11991,
+   "value": 81243.9132642746
+  },
+  {
+   "episode": 24,
+   "epsilon": 0.142,
+   "mean_reward": -0.09327560925458184,
+   "moves": 11782,
+   "value": 80869.96461439133
+  },
+  {
+   "episode": 25,
+   "epsilon": 0.1308,
+   "mean_reward": -0.09322529255578965,
+   "moves": 12064,
+   "value": 80645.10657048225
+  },
+  {
+   "episode": 26,
+   "epsilon": 0.1196,
+   "mean_reward": -0.08426459160718505,
+   "moves": 10994,
+   "value": 81929.18823170662
+  },
+  {
+   "episode": 27,
+   "epsilon": 0.1083,
+   "mean_reward": -0.08038900255813834,
+   "moves": 10790,
+   "value": 80919.98913574219
+  },
+  {
+   "episode": 28,
+   "epsilon": 0.0971,
+   "mean_reward": -0.0785706903157886,
+   "moves": 10857,
+   "value": 80980.8159365654
+  },
+  {
+   "episode": 29,
+   "epsilon": 0.0859,
+   "mean_reward": -0.07383578297755468,
+   "moves": 10015,
+   "value": 81642.19237780571
+  },
+  {
+   "episode": 30,
+   "epsilon": 0.0747,
+   "mean_reward": -0.06858526620203677,
+   "moves": 9787,
+   "value": 81355.64977240562
+  },
+  {
+   "episode": 31,
+   "epsilon": 0.0635,
+   "mean_reward": -0.06350643182947689,
+   "moves": 9674,
+   "value": 81496.56395602226
+  },
+  {
+   "episode": 32,
+   "epsilon": 0.0522,
+   "mean_reward": -0.05670715855965748,
+   "moves": 8626,
+   "value": 82067.14453458786
+  },
+  {
+   "episode": 33,
+   "epsilon": 0.05,
+   "mean_reward": -0.05725663386958214,
+   "moves": 8648,
+   "value": 81132.28813552856
+  },
+  {
+   "episode": 34,
+   "epsilon": 0.05,
+   "mean_reward": -0.05528992464575834,
+   "moves": 8865,
+   "value": 81927.52780628204
+  },
+  {
+   "episode": 35,
+   "epsilon": 0.05,
+   "mean_reward": -0.0533915896477387,
+   "moves": 8210,
+   "value": 81769.32473421097
+  },
+  {
+   "episode": 36,
+   "epsilon": 0.05,
+   "mean_reward": -0.05487099913121691,
+   "moves": 8480,
+   "value": 81896.1147286892
+  },
+  {
+   "episode": 37,
+   "epsilon": 0.05,
+   "mean_reward": -0.05272898380298681,
+   "moves": 8527,
+   "value": 81809.30868554115
+  },
+  {
+   "episode": 38,
+   "epsilon": 0.05,
+   "mean_reward": -0.05226042030187564,
+   "moves": 8160,
+   "value": 81821.8507862091
+  },
+  {
+   "episode": 39,
+   "epsilon": 0.05,
+   "mean_reward": -0.05239507008117642,
+   "moves": 8166,
+   "value": 81001.7068912983
+  },
+  {
+   "episode": 40,
+   "epsilon": 0.05,
+   "mean_reward": -0.053268137901635,
+   "moves": 8615,
+   "value": 81528.09113049507
+  }
+ ],
+ "seconds": 173.4,
+ "created": "2026-11-23T21:15:19",
+ "shape": [
+  84564,
+  7
+ ]
+}

@@ -220,6 +220,11 @@ export class MockServer {
       if (c === 'decline') return e.declineOffer(Number(b));
     }
     if (a === 'decisions' && b && method === 'GET') return e.decision(Number(b));
+    if (a === 'repositioning' && method === 'GET') {
+      if (!b) return e.repositionView();
+      if (b === 'decisions' && c) fail(404, `There is no repositioning decision #${c} (demo mode moves no cars).`);
+      if (b === 'results' && c) fail(404, 'No repositioning results in demo mode.');
+    }
     if (a === 'compare' && b && method === 'GET') {
       cityOk(decodeURIComponent(b));
       const A = q.get('a') || 'kang';
@@ -283,6 +288,7 @@ export class MockServer {
     }
     if (action === 'traffic') e.traffic = num(0.5, 3);
     if (action === 'surge') e.surge = num(0.25, 4);
+    if (action === 'reposition') e.setReposition(value);
     this._broadcastSession();
     return this.session();
   }

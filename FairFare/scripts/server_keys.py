@@ -40,6 +40,7 @@ def suggestion_keys() -> list[str]:
 def main() -> int:
     import test_api as TA
     import test_live as TL
+    import test_live_reposition as TR
 
     from fairfare import geocode, quiet_research_logs
     from fairfare.api import app as APP
@@ -56,9 +57,12 @@ def main() -> int:
         "ResultRow": APP.ROW_KEYS, "Ride": TL.RIDE_KEYS, "SearchResult": geocode.RESULT_KEYS,
         "Session": TL.SESSION_KEYS, "Story": TL.STORY_KEYS,
         "StoryDriver": TL.STORY_DRIVER_KEYS, "Suggestion": suggestion_keys(),
-        "WsTick": TL.TICK_KEYS,
+        "WsTick": TL.TICK_KEYS, "RepositionInfo": TR.REPO_SESSION_KEYS,
+        "RepositionStats": TR.REPO_STATS_KEYS, "RepositionDecision": TR.REPO_DECISION_KEYS,
+        "RepositionOption": TR.REPO_OPTION_KEYS, "PersonaReposition": TR.PERSONA_REPO_KEYS,
+        "RepositionView": {"mode", "trained", "model", "stats", "decisions"},
     }
-    doc = {"source": "scripts/server_keys.py: backend/tests/test_live.py, tests/test_api.py, "
+    doc = {"source": "scripts/server_keys.py: backend/tests/test_live.py, test_live_reposition.py, tests/test_api.py, "
                      "fairfare/geocode.py, fairfare/api/app.py and the tiny city's suggestions",
            "shapes": {k: sorted(v) for k, v in sorted(shapes.items())}}
     OUT.write_text(json.dumps(doc, indent=1) + "\n")

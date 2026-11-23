@@ -13,7 +13,7 @@ import { useSize } from '../lib/useSize';
 import { fmtMoney, fmtRate, firstName } from '../lib/format';
 import { DecisionLoader } from '../components/DecisionSheet';
 import { PausedBanner } from '../components/PausedBanner';
-import { GoButton, IdleSheet, OfferCard, OfflineSheet, TripSheet, WeekSheet } from './driver/DriverPanels';
+import { GoButton, IdleSheet, OfferCard, OfflineSheet, RepositionSheet, TripSheet, WeekSheet } from './driver/DriverPanels';
 import { DriverPicker, DriverTabs } from './driver/DriverPicker';
 import { ridesGoneElsewhere } from './driver/elsewhere';
 
@@ -172,9 +172,10 @@ export default function Driver() {
   else if (!me) sheet = <div className="space-y-3 py-1"><Skeleton className="h-6 w-40" /><Skeleton className="h-16 w-full" rounded="rounded-2xl" /></div>;
   else if (status === 'offline') sheet = <OfflineSheet me={me} currency={currency} />;
   else if (status === 'to_pickup' || status === 'on_trip') sheet = <TripSheet me={me} currency={currency} />;
+  else if (status === 'repositioning' && me.reposition) sheet = <RepositionSheet me={me} />;
   else sheet = <IdleSheet me={me} currency={currency} />;
 
-  const showGo = me && !offer && (status === 'offline' || status === 'idle');
+  const showGo = me && !offer && (status === 'offline' || status === 'idle' || status === 'repositioning');
 
   return (
     <PhoneFrame clock={session?.clock} label="FairFare driver app">
@@ -186,6 +187,7 @@ export default function Driver() {
             cars={[me.id]}
             selfId={me.id}
             route={status === 'to_pickup' || status === 'on_trip' ? ride?.route : null}
+            repositions={status === 'repositioning'}
             pins={mapProps.pins}
             fit={mapProps.fit}
             follow={mapProps.follow}

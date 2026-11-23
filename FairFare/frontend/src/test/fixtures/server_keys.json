@@ -1,5 +1,5 @@
 {
- "source": "scripts/server_keys.py: backend/tests/test_live.py, tests/test_api.py, fairfare/geocode.py, fairfare/api/app.py and the tiny city's suggestions",
+ "source": "scripts/server_keys.py: backend/tests/test_live.py, test_live_reposition.py, tests/test_api.py, fairfare/geocode.py, fairfare/api/app.py and the tiny city's suggestions",
  "shapes": {
   "Algorithm": [
    "available",
@@ -113,6 +113,7 @@
    "rate_ratio",
    "rate_var",
    "rate_within",
+   "reposition",
    "scatter",
    "served",
    "service_rate",
@@ -155,6 +156,7 @@
    "online",
    "persona",
    "recent",
+   "reposition",
    "ride",
    "status",
    "today",
@@ -164,6 +166,16 @@
    "rate_avg",
    "rate_ft",
    "rate_pt"
+  ],
+  "PersonaReposition": [
+   "decision_id",
+   "eta_min",
+   "from_name",
+   "km",
+   "minutes",
+   "reason",
+   "to_name",
+   "to_zone"
   ],
   "PersonaToday": [
    "earnings",
@@ -200,6 +212,73 @@
    "ride_id",
    "t",
    "to"
+  ],
+  "RepositionDecision": [
+   "action",
+   "arrive_t",
+   "clock",
+   "driver_id",
+   "from_name",
+   "from_zone",
+   "group",
+   "id",
+   "km",
+   "minutes",
+   "mode",
+   "name",
+   "options",
+   "outcome",
+   "reason",
+   "ride_id",
+   "state",
+   "t",
+   "to_name",
+   "to_zone"
+  ],
+  "RepositionInfo": [
+   "mode",
+   "model",
+   "modes",
+   "trained"
+  ],
+  "RepositionOption": [
+   "action",
+   "chosen",
+   "cost",
+   "demand",
+   "feasible",
+   "km",
+   "minutes",
+   "name",
+   "opportunity",
+   "q",
+   "visits",
+   "zone"
+  ],
+  "RepositionStats": [
+   "arrived",
+   "avg_pickup_km",
+   "cancelled",
+   "cost",
+   "coverage_demand",
+   "coverage_requests",
+   "decisions",
+   "idle_min_per_hour",
+   "idle_share",
+   "interrupted",
+   "km",
+   "minutes",
+   "mode",
+   "moving",
+   "started",
+   "stays"
+  ],
+  "RepositionView": [
+   "decisions",
+   "mode",
+   "model",
+   "stats",
+   "trained"
   ],
   "ResultRow": [
    "algorithm",
@@ -273,6 +352,7 @@
    "n_drivers",
    "offer_timeout_s",
    "persona_ids",
+   "reposition",
    "running",
    "sim_iso",
    "speed",
@@ -318,6 +398,7 @@
    "drivers",
    "events",
    "metrics",
+   "repositions",
    "rides",
    "running",
    "speed",

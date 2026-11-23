@@ -12,7 +12,8 @@ describe('contract key lists', () => {
     expect(SHAPES.Session).toEqual(expect.arrayContaining(['suggested_pickup', 'driver_share',
       'timezone', 'local_start', 'data_window']));
     for (const gone of ['spotlight', 'guarantee', 'focus_ids']) expect(SHAPES.Session).not.toContain(gone);
-    expect(SHAPES.Session).toHaveLength(23);
+    expect(SHAPES.Session).toContain('reposition');
+    expect(SHAPES.Session).toHaveLength(24);
   });
 
   test('Ride says how far outside the area it ends, and no longer who it waits for', () => {
@@ -53,7 +54,7 @@ describe('contract key lists', () => {
   });
 
   test('control actions have no demo switches, and the stories', () => {
-    expect(CONTROL_ACTIONS).toEqual(['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge']);
+    expect(CONTROL_ACTIONS).toEqual(['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge', 'reposition']);
     expect(contract.SPOTLIGHT_FALLBACK_S).toBeUndefined();
     expect(STORIES).toEqual(['ramesh-or-suresh', 'rush-hour', 'mohan-waiting']);
   });

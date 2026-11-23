@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import {
-  Ban, Check, CircleCheck, CircleDot, Hourglass, Navigation, Radio, Sparkles, X, Zap,
+  Ban, Check, CircleCheck, CircleDot, CircleStop, Flag, Hourglass, MoveRight, Navigation, Radio, Sparkles, X, Zap,
 } from 'lucide-react';
 import { LineChart } from '../../charts/LineChart';
 import { ScatterPlot } from '../../charts/ScatterPlot';
@@ -187,6 +187,9 @@ const KIND_ICON = {
   completed: [CircleCheck, '#10B981'],
   expired: [Hourglass, '#FB7185'],
   cancelled: [Ban, '#9CA3AF'],
+  reposition: [MoveRight, '#22D3EE'],
+  reposition_arrived: [Flag, '#10B981'],
+  reposition_stopped: [CircleStop, '#F59E0B'],
 };
 
 /**
@@ -233,7 +236,7 @@ export function EventFeed({ events, onWhy, max = 60, hideRequests = false, rider
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {e.decision_id != null && (e.kind === 'assigned' || e.kind === 'offer') && (
+              {e.decision_id != null && (e.kind === 'assigned' || e.kind === 'offer' || e.kind === 'reposition') && (
                 <button type="button" onClick={() => onWhy(e)} className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-semibold text-white/80 transition hover:bg-white/[0.12] hover:text-white">
                   <Sparkles size={11} />why
                 </button>

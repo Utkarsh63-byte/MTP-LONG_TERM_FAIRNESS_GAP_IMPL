@@ -112,6 +112,31 @@ The nine rules: *used by apps* (Nearest driver, Greedy value only), *from papers
 (Greedy with the paper's fairness, REASSIGN, LAF, Balance Ride-Pooling, Kang et al.),
 *the thesis* (FairFare), *new extension* (FairFare + optimal matching).
 
+## Repositioning (a second RL layer)
+
+The dispatcher decides who gets a ride; **repositioning** decides where a driver
+left free should wait: stay, or drive to one of the 6 nearest zones. A tabular
+Q-learning policy, one table per city, is trained offline on the training week
+and a forecast week only, then used live. In the **Control room**, *Repositioning*
+switches between Off (the default, the thesis setting), RL, Highest demand and
+Random; moving cars get a ring and a dashed path to their outlined destination
+zone, every move has a *why*, and the panel shows distance, cost, idle time and
+demand coverage. A ride given to a moving car interrupts the move. The dispatcher
+is unchanged.
+
+```sh
+cd FairFare/backend
+../.venv/bin/python -m fairfare.reposition.train all                  # about 11 min
+../.venv/bin/python -m fairfare.reposition.experiments all --seeds 3  # about 1 min
+```
+
+Offline (test week, 3 seeds), RL against no repositioning: served +4.8 / +5.2 /
++2.6 points (New York / Chicago / Bengaluru), less idle time and lower busy-share
+variance on every seed, total value about equal, but **net value lower** (-13 % /
+-7 % / -6 %) once the empty kilometres are paid for, and no change in the PT/FT
+value-per-hour ratio. Formulation, all tables and limitations:
+[docs/REPOSITIONING.md](docs/REPOSITIONING.md).
+
 ## Algorithm handbook
 
 `docs/handbook/FairFare_Algorithm_Handbook.pdf` (and `.docx`): every rule with

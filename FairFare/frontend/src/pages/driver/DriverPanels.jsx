@@ -69,6 +69,24 @@ export function IdleSheet({ me, currency }) {
   );
 }
 
+/** The app is moving this driver to a zone where rides are more likely (repositioning). */
+export function RepositionSheet({ me }) {
+  const r = me.reposition;
+  return (
+    <div data-testid="reposition-sheet" className="animate-fade-in">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 ring-4 ring-cyan-400/20" />
+          <h2 className="text-[22px] font-bold tracking-tight">Heading to {r.to_name}</h2>
+        </div>
+        <span className="text-[12.5px] font-medium text-neutral-500 tabular">{fmtMin(r.eta_min)} left</span>
+      </div>
+      <div className="mt-1 text-[13px] text-neutral-500 tabular">From {r.from_name} · {fmtKm(r.km)} · about {fmtMin(r.minutes)} · still taking rides</div>
+      <p className="mt-3 rounded-2xl bg-neutral-50 p-3 text-[13px] leading-snug text-neutral-700 ring-1 ring-neutral-100">{r.reason}</p>
+    </div>
+  );
+}
+
 function Place({ kind, name, detail }) {
   return (
     <div className="flex items-start gap-3">

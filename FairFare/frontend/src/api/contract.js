@@ -18,7 +18,10 @@ export const SHAPES = {
   Session: ['city', 'city_name', 'algorithm', 'algorithm_name', 'speed', 'running', 'loading',
     't', 'clock', 'sim_iso', 'currency', 'traffic', 'surge', 'persona_ids',
     'demo_start_t', 'n_drivers', 'dispatch_interval_s', 'offer_timeout_s',
-    'suggested_pickup', 'driver_share', 'timezone', 'local_start', 'data_window'],
+    'suggested_pickup', 'driver_share', 'timezone', 'local_start', 'data_window', 'reposition'],
+  // Session.reposition: the repositioning layer (where free drivers wait). mode off | rl | demand | random
+  RepositionInfo: ['mode', 'modes', 'trained', 'model'],
+  RepositionMode: ['id', 'name', 'available'],
   Search: ['query', 'city', 'results', 'online'],
   // outside_km: straight-line km beyond the service area; pickups only inside it,
   // drop-offs up to 30 km outside (CONTRACTS 6.2 rule 14)
@@ -33,7 +36,9 @@ export const SHAPES = {
     'driver', 'decision_id', 'route', 'dropoff_outside_km'],
   DriverCard: ['id', 'name', 'car', 'colour', 'plate', 'rating', 'lat', 'lon', 'bearing', 'group'],
   Persona: ['id', 'name', 'persona', 'group', 'group_name', 'online', 'manual', 'status',
-    'lat', 'lon', 'bearing', 'car', 'week', 'today', 'fleet', 'offer', 'ride', 'recent'],
+    'lat', 'lon', 'bearing', 'car', 'week', 'today', 'fleet', 'offer', 'ride', 'recent', 'reposition'],
+  // Persona.reposition while the driver is repositioning (else null)
+  PersonaReposition: ['decision_id', 'from_name', 'to_name', 'to_zone', 'km', 'minutes', 'eta_min', 'reason'],
   // GET /api/drivers: every driver, for the Driver tab's picker (pay_* = take-home pay)
   DriverSummary: ['id', 'name', 'group', 'group_name', 'status', 'online', 'manual', 'persona',
     'zone', 'hours_week', 'pay_week', 'pay_rate', 'trips', 'car', 'rating'],
@@ -59,7 +64,18 @@ export const SHAPES = {
   Metrics: ['rate_ratio', 'rate_ft', 'rate_pt', 'rate_var', 'rate_within', 'rate_between',
     'gini_rate', 'util_var', 'idle_now', 'avg_wait_min', 'service_rate', 'total_value',
     'served', 'expired', 'waiting', 'online', 'busy', 'scatter', 'history',
-    'pay_ratio', 'pay_ft', 'pay_pt'],
+    'pay_ratio', 'pay_ft', 'pay_pt', 'reposition'],
+  // Metrics.reposition: since the session started (idle_share: idle time / online time)
+  RepositionStats: ['mode', 'moving', 'started', 'arrived', 'interrupted', 'cancelled', 'decisions',
+    'stays', 'km', 'minutes', 'cost', 'idle_share', 'idle_min_per_hour', 'coverage_requests',
+    'coverage_demand', 'avg_pickup_km'],
+  // GET /api/repositioning and /api/repositioning/decisions/{id}
+  RepositionView: ['mode', 'trained', 'model', 'stats', 'decisions'],
+  RepositionDecision: ['id', 't', 'clock', 'driver_id', 'name', 'group', 'mode', 'action', 'from_zone',
+    'from_name', 'to_zone', 'to_name', 'km', 'minutes', 'reason', 'state', 'options', 'outcome', 'ride_id',
+    'arrive_t'],
+  RepositionOption: ['action', 'zone', 'name', 'km', 'minutes', 'cost', 'demand', 'opportunity', 'q',
+    'visits', 'feasible', 'chosen'],
   Event: ['kind', 'ride_id', 'driver_id', 'decision_id', 'manual', 't', 'clock', 'text'],
   Compare: ['city', 'currency', 'a', 'b', 'a_name', 'b_name', 'hours', 'frames', 'scatter', 'summary'],
   CompareFrame: ['h', 'a', 'b'],
@@ -80,7 +96,8 @@ export const SHAPES = {
   StoryDriver: ['id', 'name', 'group', 'hours', 'earnings', 'rate', 'busy_share', 'pickup_km'],
   // WebSocket messages (server -> client)
   WsSession: ['type', 'session'],
-  WsTick: ['type', 't', 'clock', 'speed', 'running', 'algorithm', 'drivers', 'rides', 'metrics', 'events'],
+  WsTick: ['type', 't', 'clock', 'speed', 'running', 'algorithm', 'drivers', 'rides', 'metrics', 'events',
+    'repositions'],
   WsRide: ['type', 'ride'],
   WsPersona: ['type', 'driver'],
   WsStory: ['type', 'story'],
@@ -92,17 +109,22 @@ export const LATLON_OPTIONAL = ['name'];
 
 export const RIDE_STATUSES = ['searching', 'offered', 'arriving', 'on_trip', 'completed', 'cancelled', 'expired'];
 export const RIDE_DONE = ['completed', 'cancelled', 'expired'];
-export const PERSONA_STATUSES = ['offline', 'idle', 'offered', 'to_pickup', 'on_trip'];
+export const PERSONA_STATUSES = ['offline', 'idle', 'offered', 'to_pickup', 'on_trip', 'repositioning'];
 export const EVENT_KINDS = ['requested', 'assigned', 'offer', 'accepted', 'declined', 'picked_up',
-  'completed', 'expired', 'cancelled'];
+  'completed', 'expired', 'cancelled', 'reposition', 'reposition_arrived', 'reposition_stopped'];
+export const REPOSITION_EVENTS = ['reposition', 'reposition_arrived', 'reposition_stopped'];
+export const REPOSITION_MODES = ['off', 'rl', 'demand', 'random'];
 export const STORIES = ['ramesh-or-suresh', 'rush-hour', 'mohan-waiting'];
-export const CONTROL_ACTIONS = ['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge'];
+export const CONTROL_ACTIONS = ['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge', 'reposition'];
 export const FAMILY_ORDER = ['apps', 'paper', 'yours', 'new'];
 
 // tick rows
 // drivers: [id, lat, lon, status, bearing, group, persona]
 export const TICK_DRIVER = { id: 0, lat: 1, lon: 2, status: 3, bearing: 4, group: 5, persona: 6 };
-export const TICK_DRIVER_STATUS = { 1: 'idle', 2: 'to_pickup', 3: 'on_trip', 4: 'offered' };
+export const TICK_DRIVER_STATUS = { 1: 'idle', 2: 'to_pickup', 3: 'on_trip', 4: 'offered', 5: 'repositioning' };
+export const REPOSITIONING = 5;
+// repositions: [driver_id, destination zone, path [[lon, lat], ...], arrival t]
+export const TICK_REPOSITION = { driver: 0, zone: 1, path: 2, arrive: 3 };
 // rides: [ride_id, status, plat, plon, dlat, dlon, driver_id]
 export const TICK_RIDE = { id: 0, status: 1, plat: 2, plon: 3, dlat: 4, dlon: 5, driver: 6 };
 export const TICK_RIDE_STATUS = { 0: 'waiting', 1: 'offered', 2: 'arriving', 3: 'on_trip' };

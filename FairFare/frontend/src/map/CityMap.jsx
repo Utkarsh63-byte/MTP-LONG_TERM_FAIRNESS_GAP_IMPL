@@ -16,6 +16,30 @@ function ensureWorker() {
 }
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
+export const REPO_COLOR = '#22D3EE';
+const REPOSITIONING = 5;
+
+/**
+ * Map features for cars repositioning: their path (tick `repositions` rows
+ * [driver, zone, [[lon, lat], ...], arrive_t]) and each destination zone's outline.
+ */
+export function repositionFeatures(rows, zoneById) {
+  const paths = [];
+  const zones = [];
+  const seen = new Set();
+  for (const r of rows || []) {
+    const [id, zone, path] = r;
+    if (Array.isArray(path) && path.length >= 2) {
+      paths.push({ type: 'Feature', properties: { id }, geometry: { type: 'LineString', coordinates: path } });
+    }
+    const g = zoneById?.get(zone);
+    if (g && !seen.has(zone)) {
+      seen.add(zone);
+      zones.push({ type: 'Feature', properties: { zone }, geometry: g });
+    }
+  }
+  return { paths, zones };
+}
 const LINE_MS = 5500;
 /** Pixel offset that centres a target in the area left uncovered by `pad`. */
 const offsetFor = (pad) => (pad
@@ -46,12 +70,14 @@ function arc(from, to, n = 40) {
 function setupLayers(map, theme) {
   const dark = theme === 'dark';
   addCarImages(map);
-  for (const id of ['zones', 'preview', 'route', 'lines', 'requests', 'halos', 'cars']) {
+  for (const id of ['zones', 'repo-zones', 'preview', 'route', 'lines', 'repo-paths', 'requests', 'halos', 'cars']) {
     if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY });
   }
   const add = (layer) => { if (!map.getLayer(layer.id)) map.addLayer(layer); };
   add({ id: 'zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': dark ? '#ffffff' : '#0a0a0a', 'fill-opacity': dark ? 0.014 : 0.022 } });
   add({ id: 'zones-line', type: 'line', source: 'zones', paint: { 'line-color': dark ? '#9fb3c8' : '#0a0a0a', 'line-opacity': dark ? 0.12 : 0.11, 'line-width': 0.8 } });
+  add({ id: 'repo-zones-fill', type: 'fill', source: 'repo-zones', paint: { 'fill-color': REPO_COLOR, 'fill-opacity': 0.07 } });
+  add({ id: 'repo-zones-line', type: 'line', source: 'repo-zones', paint: { 'line-color': REPO_COLOR, 'line-opacity': 0.65, 'line-width': 1.4 } });
   add({ id: 'preview', type: 'line', source: 'preview', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': dark ? '#E5E7EB' : '#0A0A0A', 'line-width': 3.2, 'line-dasharray': [0.2, 1.8] } });
   add({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -60,6 +86,8 @@ function setupLayers(map, theme) {
     paint: { 'line-color': ['coalesce', ['get', 'c'], '#0A0A0A'], 'line-width': 5 } });
   add({ id: 'lines', type: 'line', source: 'lines', layout: { 'line-cap': 'round' },
     paint: { 'line-color': ['get', 'c'], 'line-width': 2.4, 'line-opacity': ['get', 'a'] } });
+  add({ id: 'repo-paths', type: 'line', source: 'repo-paths', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': REPO_COLOR, 'line-width': 2.2, 'line-opacity': 0.85, 'line-dasharray': [1.2, 1.4] } });
   add({ id: 'req-halo', type: 'circle', source: 'requests',
     paint: { 'circle-radius': ['get', 'r'], 'circle-color': ['get', 'c'], 'circle-opacity': ['get', 'o'], 'circle-blur': 0.15 } });
   add({ id: 'req-core', type: 'circle', source: 'requests',
@@ -117,6 +145,8 @@ export function CityMap(props) {
   const propsRef = useRef(props);
   propsRef.current = props;
   const ridesRef = useRef([]);
+  const repoRef = useRef([]);
+  const zoneByIdRef = useRef(new Map());
   const linesRef = useRef([]);
   const labelsRef = useRef(new Map());
   const pinsRef = useRef([]);
@@ -203,6 +233,7 @@ export function CityMap(props) {
         lastTick = s.tick;
         motionRef.current.push(s.tick.drivers, now);
         ridesRef.current = s.tick.rides || [];
+        repoRef.current = s.tick.repositions || [];
       }
       const head = s.events[0] ?? null;
       if (head !== lastEvent) {
@@ -230,6 +261,11 @@ export function CityMap(props) {
     if (!ready) return;
     mapRef.current?.getSource('zones')?.setData(geo?.zones ?? EMPTY);
   }, [ready, geo, styleGen]);
+  useEffect(() => {
+    const m = new Map();
+    for (const f of geo?.zones?.features ?? []) m.set(f.properties?.node_id, f.geometry);
+    zoneByIdRef.current = m;
+  }, [geo]);
 
   const routeKey = JSON.stringify(props.route ?? null);
   useEffect(() => {
@@ -293,7 +329,7 @@ export function CityMap(props) {
     if (!ready) return undefined;
     let raf = 0;
     let last = 0;
-    const hadData = { halos: true, lines: true, requests: true };
+    const hadData = { halos: true, lines: true, requests: true, 'repo-paths': true, 'repo-zones': true };
     const setIf = (map, id, features) => {
       if (!features.length && !hadData[id]) return;
       hadData[id] = features.length > 0;
@@ -322,6 +358,7 @@ export function CityMap(props) {
           if (self) icon = 'car-self';
           else if (p.carStyle === 'group') icon = `car-${c.group ?? 0}`;
           const idle = c.status === 1;
+          const moving = c.status === REPOSITIONING;
           cars.push(pt(c.lon, c.lat, {
             icon,
             s: self ? 1.3 : isHl ? 1.35 : p.carStyle === 'group' ? 0.9 : 1,
@@ -329,6 +366,7 @@ export function CityMap(props) {
             o: !self && !isHl && idle ? (p.carStyle === 'group' ? 0.62 : 0.92) : 1,
             k: self || isHl ? 3 : idle ? 1 : 2,
           }));
+          if (moving && p.repositions && !self && !isHl) halos.push(pt(c.lon, c.lat, { r: 10, c: REPO_COLOR, o: 0.1 }));
           if (self) halos.push(pt(c.lon, c.lat, { r: 17 + 3 * Math.sin(now / 420), c: ACCENT, o: 0.18 }));
           else if (isHl) {
             const hc = p.highlightColor ?? (p.carStyle === 'group' ? groupColor(c.group) : '#0A0A0A');
@@ -339,6 +377,12 @@ export function CityMap(props) {
       }
       map.getSource('cars')?.setData(fc(cars));
       setIf(map, 'halos', halos);
+      if (p.repositions) {
+        const rows = only ? repoRef.current.filter((r) => only.has(r[0])) : repoRef.current;
+        const { paths, zones } = repositionFeatures(rows, zoneByIdRef.current);
+        setIf(map, 'repo-paths', paths);
+        setIf(map, 'repo-zones', zones);
+      }
 
       if (p.requests) {
         const reqs = [];
