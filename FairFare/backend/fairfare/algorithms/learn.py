@@ -58,9 +58,11 @@ BACKGROUND = [   # (group, hours, earned, busy hours, trips)
 ]
 
 ALGO_ORDER = ["nearest", "greedy_eff", "greedy", "reassign", "laf", "brp",
-              "kang", "ours", "ours_hungarian"]
+              "kang", "ours", "ours_riders", "ours_hungarian"]
 LEARNED = ("brp", "kang", "ours", "ours_hungarian")
 UNTRAINED_NOTE = "Future value is 0 in this toy because the table is untrained."
+RIDERS_DEST = 2            # Gap 3 example: a short hop from MG Road to Shivajinagar ...
+RIDERS_BUSY = "mohan"      # ... while Mohan is busy, so only Ramesh and Suresh are free
 
 
 # --------------------------------------------------------------------------
@@ -249,9 +251,24 @@ def toy_world() -> ToyWorld:
                     trips=trips, candidates=cand, cand_nodes=cnode)
 
 
+def toy_trip_value(w: ToyWorld) -> float:
+    """FairFare + riders' U for the toy: the mean positive trip value of the toy
+    week (the app uses FairFare's trips on the city's training week)."""
+    u = np.asarray(w.result.assign_utility, float)
+    return float(u[u > 0].mean())
+
+
+def _policy(algo_id: str, w: ToyWorld):
+    pol = R.make_policy(algo_id, w.cfg, w.scenario, allow_untrained=True)
+    if algo_id == "ours_riders":
+        pol.U = toy_trip_value(w)
+        pol.U_source = "the toy week"
+    return pol
+
+
 def run_rule(algo_id: str, w: ToyWorld):
     """(policy, explanation rows, chosen driver id) for one rule on the toy."""
-    pol = R.make_policy(algo_id, w.cfg, w.scenario, allow_untrained=True)
+    pol = _policy(algo_id, w)
     pol.reset(w.scenario)
     R.resync(pol, w.state)
     rows = R.explain(pol, w.ctx, 0)
@@ -385,8 +402,10 @@ def _score_rows(f: Facts, rows: list, chosen, keys=()) -> list[dict]:
         row.update({"pickup_km": c["pickup_km"], "trip_value": c["value"],
                     "value": r["value"], "pay_penalty": r["pay_penalty"],
                     "pay_within": r["pay_within"], "pay_between": r["pay_between"],
-                    "access_penalty": r["access_penalty"], "future": r["future"],
-                    "score": r["score"]})
+                    "access_penalty": r["access_penalty"], "future": r["future"]})
+        if "rider" in r:                          # FairFare + riders' rider term
+            row["rider"] = r["rider"]
+        row["score"] = r["score"]
         for k in keys:
             row[k] = r.get(k, c.get(k))
         out.append(row)
@@ -536,6 +555,36 @@ TEXT = {
                        "Picks pairs one by one inside a batch (see FairFare + optimal "
                        "matching)."],
         "paper": "This thesis: Kang et al. (ECML PKDD 2024) extended with Gaps 1a, 1b and 2.",
+    },
+    "ours_riders": {
+        "how": "FairFare + riders, the thesis's fix for riders (Gap 3: a rider who is not "
+               "served cost the old objective nothing). It keeps FairFare's pay and access "
+               "penalties on the traffic-aware value but drops the learned future value, "
+               "and adds a rider term: serving a rider is worth half a typical trip, "
+               "growing to a whole one by the end of the 2 minutes a rider waits. Each "
+               "batch is one optimal matching in which a pair scoring zero or less still "
+               "keeps a tiny weight, so a rider and a free driver who can reach each other "
+               "are never both left unmatched.",
+        "formula": "score = u - omega_rate * (lambda_w * dVar_within(rho) + lambda_b * "
+                   "dVar_between(rho)) - lambda_nu * omega_util * dVar(nu) + U * beta * "
+                   "(1 + kappa * w),  w = time waited / 2 min;  weight = score if score > "
+                   "floor, else floor / (1 + |score| / U),  floor = 10^-6 * U;  one optimal "
+                   "matching on the weights",
+        "strengths": ["Never refuses a rider a free driver can reach (Gap 3).",
+                      "Keeps FairFare's pay per hour and access fairness (Gaps 1b, 2) and its "
+                      "traffic-aware value (Gap 1a).",
+                      "A rider who has waited longer goes first when riders compete for a "
+                      "driver.",
+                      "No table to train: one number from the training week, the value of "
+                      "a typical trip (U)."],
+        "weaknesses": ["Serving every rider in reach can widen the part-time / full-time "
+                       "pay gap where trips are scarce.",
+                       "Plans one batch at a time: no learned view of where a driver ends "
+                       "up.",
+                       "beta (what a served rider is worth) is a platform choice, set on "
+                       "training data."],
+        "paper": "This thesis, Gap 3, chosen in the research lab on training weeks only "
+                 "(FairFare docs/RESEARCH_LAB.md); matching as in Z. Xu et al., KDD 2018.",
     },
     "ours_hungarian": {
         "how": "FairFare's scores, but each batch is solved as one optimal matching instead "
@@ -925,6 +974,79 @@ def _steps_ours(f, pol, rows, chosen, ex):
     return steps, _ours_verdict(f, "FairFare", chosen, rows)
 
 
+def _rider_term_rows(pol) -> list[dict]:
+    """The rider term after 0, 1 and 2 minutes of the 2-minute wait."""
+    return [{"waited": label, "share_of_wait": w,
+             "rider": pol.U * pol.beta * (1.0 + pol.kappa * w)}
+            for label, w in (("just asked", 0.0), ("1 minute", 0.5), ("2 minutes", 1.0))]
+
+
+def _steps_ours_riders(f, pol, rows, chosen, ex):
+    c = f.by_id[chosen]
+    r = _row_of(rows, chosen)
+    bonus = float(r["rider"])
+    top = pol.U * pol.beta * (1.0 + pol.kappa)
+    steps = [
+        _step("FairFare's fair scores, without the future value",
+              "Value, pay penalty and access penalty are FairFare's own (see FairFare). "
+              "There is no learned future value: in the research lab that table is what "
+              "made FairFare turn riders down, because it learns only from trips, never "
+              "from waiting, so it overrates leaving a driver where he is.",
+              _score_rows(f, rows, chosen, keys=("rate",))),
+        _step("The rider term",
+              f"Serving the rider adds U x beta x (1 + kappa x w): U = {_rs(pol.U)}, the "
+              f"value of a typical trip (in the app: FairFare's trips on the city's "
+              f"training week), beta = {pol.beta:g}, kappa = {pol.kappa:g}, and w is how "
+              f"much of the 2-minute wait has passed. This rider has just asked (w = 0), "
+              f"so {_rs(bonus)}; after 2 minutes it would be {_rs(top)}. Every driver gets "
+              f"the same rider term for this ride, so it does not change who suits it "
+              f"best; it decides which rider goes first when riders compete for a driver, "
+              f"and it lifts a ride the fairness penalties alone would turn down.",
+              _rider_term_rows(pol)),
+        _step("One optimal matching, no refusals",
+              f"The pairs go into one optimal matching, as in FairFare + optimal matching. "
+              f"A pair scoring zero or less keeps a tiny positive weight, the largest for "
+              f"the least costly one, so a rider and a free driver who can reach each "
+              f"other are never both left unmatched. With one request the matching takes "
+              f"the top score: {c['name']} ({_rs(r['score'])})."),
+    ]
+    return steps, _ours_verdict(f, "FairFare + riders", chosen, rows)
+
+
+def _riders_example(w: ToyWorld) -> dict:
+    """Gap 3, run for real: a short hop that FairFare turns down and FairFare +
+    riders serves, with one driver busy."""
+    base = w.ctx
+    keep = np.array([i for i, p in enumerate(PERSONAS) if p[0] != RIDERS_BUSY])
+    g = base.drv_node[keep]
+    G = g[None, :]
+    O = np.full((1, len(keep)), PICKUP)
+    D = np.full((1, len(keep)), RIDERS_DEST)
+    um = w.utility
+    ctx = copy.copy(base)
+    ctx.req_d = np.array([RIDERS_DEST], np.int32)
+    ctx.drv_idx = base.drv_idx[keep]
+    ctx.drv_node = g
+    ctx.utility = um.utility(G, O, D, PROFILE)
+    ctx.occupancy = um.occupancy_slots(G, O, D, PROFILE)
+    ctx.feasible = um.feasible(G, O)
+    out = {"to": PLACES[RIDERS_DEST], "km": float(w.scenario.graph.dist[PICKUP, RIDERS_DEST]),
+           "busy": next(p[1] for p in PERSONAS if p[0] == RIDERS_BUSY),
+           "U": toy_trip_value(w)}
+    for algo in ("ours", "ours_riders"):
+        pol = _policy(algo, w)
+        pol.reset(w.scenario)
+        R.resync(pol, w.state)
+        rows = R.explain(pol, ctx, 0)
+        pairs = copy.deepcopy(pol).assign(ctx)
+        out[algo] = {"rows": rows,
+                     "chosen": int(ctx.drv_idx[pairs[0, 1]]) if len(pairs) else None}
+        if algo == "ours_riders":
+            out["bonus"] = float(rows[0]["rider"])
+            out["bonus_max"] = float(pol.U * pol.beta * (1.0 + pol.kappa))
+    return out
+
+
 def _steps_ours_hungarian(f, pol, rows, chosen, ex):
     c = f.by_id[chosen]
     r = _row_of(rows, chosen)
@@ -952,6 +1074,7 @@ STEPS = {
     "brp": lambda *a: _steps_learned_totals(*a, algo="brp"),
     "kang": lambda *a: _steps_learned_totals(*a, algo="kang"),
     "ours": _steps_ours,
+    "ours_riders": _steps_ours_riders,
     "ours_hungarian": _steps_ours_hungarian,
 }
 
@@ -984,6 +1107,24 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
     V_shape = results["ours"]["policy"].V.shape
     td_alpha, td_gamma = w.cfg.rl.alpha, w.cfg.rl.gamma
     _, win, btw = decompose_variance(o / h, w.group)
+
+    # Gap 3, computed: FairFare turns a short hop down, FairFare + riders serves it
+    rx = _riders_example(w)
+    ro = {r["driver_id"]: r for r in rx["ours"]["rows"]}
+    rr = {r["driver_id"]: r for r in rx["ours_riders"]["rows"]}
+    order = [r["driver_id"] for r in rx["ours"]["rows"]]
+    nm = {gid: w.names[gid] for gid in order}
+    old_scores = _list([f"{nm[g]} {_rs(ro[g]['score'])} (value {_rs(ro[g]['value'])}, pay "
+                        f"{_penalty_word(ro[g]['pay_penalty'])}, access "
+                        f"{_penalty_word(ro[g]['access_penalty'])})" for g in order])
+    new_c = rx["ours_riders"]["chosen"]
+    old_c = rx["ours"]["chosen"]
+    n_free = {1: "one free driver", 2: "two free drivers"}.get(len(order),
+                                                                f"{len(order)} free drivers")
+    old_text = (f"every score is at or below zero, so it sends nobody: the rider waits next "
+                f"to {n_free}" if old_c is None else f"it sends {nm[old_c]}")
+    new_text = (f"{nm[new_c]} now scores {_rs(rr[new_c]['score'])} and goes"
+                if new_c is not None else "nobody goes")
 
     return [
         {"id": "pay_vs_value", "title": "Pay and value: two different numbers",
@@ -1085,6 +1226,23 @@ def _concepts(f: Facts, ex: dict, results: dict) -> list[dict]:
                   f"earners); the other rules pick pairs greedily or request by request."),
          "formula": "max sum_ij u_ij * x_ij   with every request and every driver used at "
                     "most once"},
+        {"id": "riders", "title": "Riders in the objective (Gap 3)",
+         "text": (f"Every objective above counts drivers only: a rider nobody serves costs "
+                  f"it nothing, so a rule may take no action and leave a rider waiting next "
+                  f"to free drivers. A short hop from {PLACES[PICKUP]} to {rx['to']} "
+                  f"({_km(rx['km'])}) while {rx['busy']} is busy: FairFare scores "
+                  f"{old_scores}; {old_text}. "
+                  f"FairFare + riders adds the rider term, {_rs(rx['bonus'])} now (U = "
+                  f"{_rs(rx['U'])}, beta = 0.5) and {_rs(rx['bonus_max'])} after the "
+                  f"2-minute wait: {new_text}. Even with every score below zero the least "
+                  f"costly pairing would still go, because a rider next to a free driver is "
+                  f"never left waiting. In the live cities FairFare's learned future value "
+                  f"made this happen far more often: it learns only from trips, never from "
+                  f"waiting, so it overrates leaving a driver where he is."),
+         "formula": ("score = u - pay penalty - access penalty + U * beta * (1 + kappa * w)"
+                     "   (w = time waited / 2 min)\n"
+                     "weight = score if score > floor, else floor / (1 + |score| / U):  every "
+                     "feasible pair stays in the matching")},
         {"id": "leakage", "title": "Why the dispatcher must not see test-week traffic",
          "text": (f"A dispatcher has to decide with what it could know at the time. FairFare "
                   f"keeps two sets of travel tables per city: the world's, from all trips "

@@ -56,7 +56,8 @@ WEEKDAYS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturd
 SHORT_ALGO = {"ours": "FairFare", "kang": "The old rule", "nearest": "The nearest-driver rule",
               "greedy_eff": "The value-only greedy rule",
               "greedy": "The paper's greedy rule", "brp": "Balance Ride-Pooling",
-              "ours_hungarian": "FairFare with optimal matching"}
+              "ours_hungarian": "FairFare with optimal matching",
+              "ours_riders": "FairFare + riders"}
 
 # event priorities at equal times
 P_ARRIVAL, P_DROPOFF, P_SLOT, P_DISPATCH, P_PICKUP, P_EXPIRY, P_HISTORY = range(7)
@@ -185,11 +186,8 @@ class LiveEngine:
 
     dispatch_interval_s = 30
     offer_timeout_s = 15
-    patience_s = 900
+    patience_s = 120               # a rider gets a driver within 2 minutes or the ride expires
     min_group_for_ratio = 3        # drivers (>= 2 h online) per group before a PT/FT ratio
-    guarantee_after_s = 120        # a waiting background ride then goes to the best free driver
-    radius_growth_per_min = 0.5    # a rider-tab ride nobody can reach: +50% radius a minute,
-    radius_max_factor = 2.0        # up to twice the city's pickup radius
     default_driver_share = 0.75    # drivers keep this share of the fare if the city sets none
     history_every_s = 600
     history_keep = 1000
@@ -225,10 +223,10 @@ class LiveEngine:
         self.running = False
         self.traffic = 1.0
         self.surge = 1.0
-        # Every ride competes with the whole fleet. The app's service guarantee is
-        # always on, the same for every rule: a rider-tab ride is never left waiting
-        # while a free driver is within reach, and a background ride waits at most
-        # `guarantee_after_s` (see _dispatch_round).
+        # Every ride competes with the whole fleet and waits at most `patience_s`. The
+        # app's service guarantee is always on, the same for every rule: a rider-tab
+        # ride is never left waiting while a free driver is within reach, and neither
+        # is a background ride at its last dispatch round (see _dispatch_round).
 
         self.persona_ids = [int(v) for v in runtime.persona_ids]
         self._personas = set(self.persona_ids)
@@ -631,20 +629,26 @@ class LiveEngine:
             raise BadRequest("Traffic must be between 0.25 and 4 (1 = normal).")
         self.traffic = x
 
-    def _radius(self, ride: Ride) -> float:
-        """Pickup radius for a ride: the city's, growing for a rider-tab ride that
-        nobody can reach (+50% a minute, at most twice the city's)."""
-        base = float(self.max_pickup_km)
-        if not ride.manual:
-            return base
-        minutes = int(max(0.0, self.t - ride.requested_at) // 60)
-        return base * min(self.radius_max_factor, 1.0 + self.radius_growth_per_min * minutes)
+    def _last_round(self, ride: Ride) -> bool:
+        """True when this dispatch round is the ride's last: it expires before the next."""
+        return self.t + self.dispatch_interval_s > ride.expires_at + 1e-9
 
     def _guarantee_reason(self, ride: Ride) -> str | None:
-        """Why the service guarantee serves a ride the rule left waiting, if it does."""
-        if ride.manual or self.t - ride.requested_at >= self.guarantee_after_s - 1e-9:
+        """Why the service guarantee serves a ride the rule left waiting, if it does:
+        a rider-tab ride at once, a background ride at its last round."""
+        if ride.manual or self._last_round(ride):
             return "guarantee"
         return None
+
+    def _patience_words(self) -> str:
+        """'2 minutes' for the 120 s a rider waits."""
+        m = self.patience_s / 60.0
+        return f"{m:g} minute{'' if m == 1 else 's'}"
+
+    def _wait_fraction(self, ride: Ride) -> float:
+        """How much of its patience a ride has used, 0 (just asked) to 1."""
+        span = max(ride.expires_at - ride.requested_at, 1e-9)
+        return min(1.0, max(0.0, (self.t - ride.requested_at) / span))
 
     def suggested_pickup(self) -> dict | None:
         """The Rider tab's default pickup.
@@ -1076,8 +1080,7 @@ class LiveEngine:
         D = np.broadcast_to(rd[:, None], (m, k))
         U = self.du.utility(G, O, D, p)
         OC = self.du.occupancy_slots(G, O, D, p)
-        radius = np.array([self._radius(r) for r in rows], float)
-        FS = np.asarray(self.graph.dist[G, O] <= radius[:, None], dtype=bool)
+        FS = np.asarray(self.graph.dist[G, O] <= self.max_pickup_km, dtype=bool)
         for i, ride in enumerate(rows):
             if ride.declined:
                 FS[i, np.isin(cols, list(ride.declined))] = False
@@ -1090,6 +1093,8 @@ class LiveEngine:
             busy_slots=self.busy_slots.astype(np.int32), online_so_far=so_far,
             n_trips=self.n_trips.astype(np.int32), group=self.group,
             online_total=self.online_total)
+        # how far through its 2 minutes each ride is (FairFare + riders' rider term)
+        ctx.req_wait_frac = np.array([self._wait_fraction(r) for r in rows], float)
         return ctx, self._fleet_state(so_far), secs / 3600.0
 
     @staticmethod
@@ -1131,9 +1136,10 @@ class LiveEngine:
         # A rule may "take no action" when every score is <= 0 (the research MDP's
         # no-op). In a live service that leaves a rider waiting next to free
         # drivers, so the app's service guarantee steps in, the same for every rule:
-        # rider-tab rides at once and background rides that waited
-        # `guarantee_after_s` go to the rule's best-ranked free driver in reach (one
-        # whose trip pays first), and the decision says why.
+        # rider-tab rides at once and background rides at their last round before
+        # they expire go to the rule's best-ranked free driver in reach (one whose
+        # trip pays first), and the decision says why. FairFare + riders never
+        # needs it: it does not leave a rider next to a free driver.
         forced: dict[int, str] = {}
         used_r = {r for r, _ in pairs}
         used_c = {c for _, c in pairs}
@@ -1436,6 +1442,7 @@ class LiveEngine:
                 "pickup_min": _num(float(self.tau[g, o, p]) * self.traffic, 1),
                 "value": _num(r["value"]), "pay_penalty": _num(r["pay_penalty"]),
                 "access_penalty": _num(r["access_penalty"]), "future": _num(r["future"]),
+                "rider": _num(r.get("rider", 0.0)),
                 "score": _num(r["score"]), "hours_week": _num(h, 2),
                 "rate": _num(state.cum_utility[v] / h, 2) if h > 1e-9 else None,
                 "pay_rate": _num(self.earned[v] / h, 2) if h > 1e-9 else None,
@@ -1483,12 +1490,21 @@ class LiveEngine:
                 why = ("a rider is never left waiting while a driver is free within reach, "
                        "so it goes to the best-ranked one")
             else:
-                mins = (self.t - ride.requested_at) / 60.0
-                why = (f"after {mins:.0f} minutes of waiting a rider is never left waiting "
-                       f"while a driver is free within reach, so it goes to the best-ranked "
-                       f"one")
+                why = (f"before its {self._patience_words()} run out a rider is never left "
+                       f"waiting while a driver is free within reach, so it goes to the "
+                       f"best-ranked one")
             dec["explanation"] = (f"Every score was at or below zero, so {label} would "
                                   f"normally let the ride wait; {why}. " + dec["explanation"])
+        elif getattr(self.policy, "no_refusal", False) and algo_id == self.algo_id and rows:
+            c = next((r for r in rows if int(r["driver_id"]) == int(chosen)), None)
+            if c is not None and c["score"] <= 0.0:
+                label = self._algo_label(algo_id)
+                what = ("Every pairing for this ride scored at or below zero"
+                        if int(rows[0]["driver_id"]) == int(chosen)
+                        else "This pairing scored at or below zero")
+                dec["explanation"] = (
+                    f"{what}, but {label} never leaves a rider waiting next to a free "
+                    f"driver, so it goes ahead. " + dec["explanation"])
         self._decisions[did] = dec
         while len(self._decisions) > self.decisions_keep:
             self._decisions.popitem(last=False)

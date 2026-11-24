@@ -8,10 +8,10 @@ from fairfare.algorithms import registry as R
 from fairfare.sim import adapter as A
 
 RESEARCH_IDS = ["greedy_eff", "greedy", "reassign", "laf", "brp", "kang", "ours"]
-# the app's nine rules, in display order, with their families
+# the app's ten rules, in display order, with their families
 APP_RULES = [("nearest", "apps"), ("greedy_eff", "apps"),
              ("greedy", "paper"), ("reassign", "paper"), ("laf", "paper"), ("brp", "paper"),
-             ("kang", "paper"), ("ours", "yours"),
+             ("kang", "paper"), ("ours", "yours"), ("ours_riders", "yours"),
              ("ours_hungarian", "new")]
 
 

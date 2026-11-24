@@ -1,16 +1,15 @@
-"""Offline experiments: FairFare dispatch with four repositioning configurations.
+"""Offline experiments: the app's dispatch rule with and without RL repositioning.
 
-1. none    FairFare without repositioning (exactly the offline FairFare result)
-2. random  a random feasible action for every free driver
-3. demand  highest-demand heuristic (most forecast demand nearby, 20 % margin)
-4. rl      the trained repositioning Q-table (greedy)
+1. none    the dispatcher without repositioning (exactly its offline result)
+2. rl      the trained repositioning Q-table (greedy)
 
-Every configuration of a seed runs on the same test-week scenario (same fleet,
-same requests) with the same dispatcher (the trained FairFare value table) and
-the leak-free protocol: dispatcher and repositioning decide on travel tables
-built before the test week; what happens uses the tables of every trip. Seed 0
-is the canonical offline week; other seeds re-sample the test week's requests
-(and, in New York, the simulated fleet).
+The dispatcher is the app's default rule, FairFare + riders (``ours_riders``),
+the one the table is trained with. Every configuration of a seed runs on the
+same test-week scenario (same fleet, same requests) with the leak-free protocol:
+dispatcher and repositioning decide on travel tables built before the test
+week; what happens uses the tables of every trip. Seed 0 is the canonical
+offline week; other seeds re-sample the test week's requests (and, in New York,
+the simulated fleet).
 
 Run:  ../.venv/bin/python -m fairfare.reposition.experiments all --seeds 3
 """
@@ -34,10 +33,10 @@ from . import core as C
 from . import sim as S
 from .train import DISPATCHER
 
-MODES = ("none", "random", "demand", "rl")
-MODE_LABELS = {"none": "FairFare, no repositioning", "random": "FairFare + random",
-               "demand": "FairFare + highest demand", "rl": "FairFare + RL repositioning"}
-CORE_MODE = {"none": "off", "random": "random", "demand": "demand", "rl": "rl"}
+MODES = ("none", "rl")
+_RULE = registry.get_spec(DISPATCHER).name.split(" (")[0]     # "FairFare + riders"
+MODE_LABELS = {"none": f"{_RULE}, no repositioning", "rl": f"{_RULE} + RL repositioning"}
+CORE_MODE = {"none": "off", "rl": "rl"}
 RUN_KEYS = ["mode", "seed", "requests", "servable", "served", "served_pct", "avg_wait_min",
             "pickup_km", "idle_hours_per_driver", "idle_share", "reposition_km",
             "reposition_hours", "reposition_cost", "moves", "arrived", "interrupted",
@@ -185,7 +184,8 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
         f"Test week {tl.dates[0]} to {tl.dates[-1]}, {rt.scenario.drivers.n} drivers, seeds "
         f"0..{seeds - 1}; seed 0 is the offline Results week, other seeds re-sample its "
         f"requests at the same rate.",
-        "Dispatcher in every run: the trained FairFare rule (ours), unchanged.",
+        f"Dispatcher in every run: {registry.get_spec(DISPATCHER).name} ({DISPATCHER}), the "
+        f"app's default rule and the one the RL table was trained with.",
         "Dispatcher and repositioning decide on travel tables from trips before the test "
         "week; the forecast is seasonal naive (1-2 weeks earlier). What happens uses tables "
         "from every trip.",

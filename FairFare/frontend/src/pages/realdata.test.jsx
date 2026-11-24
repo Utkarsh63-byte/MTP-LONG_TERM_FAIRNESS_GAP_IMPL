@@ -28,7 +28,8 @@ describe('the real shapes', () => {
     expect(compareFixture.frames[0].a.rate_ratio).toBeNull();
     expect(compareFixture.scatter.a).toHaveLength(28);
     expect(Number.isInteger(compareFixture.summary.a.idle)).toBe(true);
-    expect(resultsNyc.rows).toHaveLength(9);
+    expect(resultsNyc.rows).toHaveLength(10);
+    expect(resultsNyc.rows.map((r) => r.algorithm)).toContain('ours_riders');
     expect(resultsNyc.research_reference).not.toBeNull();
     expect(resultsBlr.research_reference).toBeNull();
     // user test 2: take-home pay next to the value the rules balance
@@ -123,11 +124,11 @@ describe('Compare with real offline results', () => {
 });
 
 describe('Results with real offline results', () => {
-  test('all 9 rules, the notes and the thesis reference (nyc)', async () => {
+  test('all 10 rules, the notes and the thesis reference (nyc)', async () => {
     renderApp(<Results />, { route: '/results?city=nyc', backend: realBackend() });
     const table = (await screen.findAllByRole('table'))[0];
     for (const r of resultsNyc.rows) expect(within(table).getByText(r.name)).toBeInTheDocument();
-    expect(within(table).getAllByRole('row')).toHaveLength(10);
+    expect(within(table).getAllByRole('row')).toHaveLength(11);         // header + 10 rules
     expect(screen.getByText(resultsNyc.notes[0])).toBeInTheDocument();
     expect(screen.getByText(/research reference/i)).toBeInTheDocument();
     noJunk();
@@ -140,7 +141,7 @@ describe('Results with real offline results', () => {
     const at = heads.indexOf('Value/h PT ÷ FT');
     expect(at).toBeGreaterThan(0);
     expect(heads[at + 1]).toBe('Pay/h PT ÷ FT');
-    for (const algo of ['kang', 'ours']) {
+    for (const algo of ['kang', 'ours', 'ours_riders']) {
       const r = resultsNyc.rows.find((x) => x.algorithm === algo);
       const cells = within(within(table).getByText(r.name).closest('tr')).getAllByRole('cell').map((c) => c.textContent);
       expect(cells[at]).toBe(r.rate_ratio.toFixed(2));

@@ -42,7 +42,7 @@ DECISION_KEYS = {"id", "t", "clock", "ride_id", "algorithm", "algorithm_name",
 COUNTER_KEYS = {"algorithm", "algorithm_name", "chosen_driver_id", "chosen_name",
                 "candidates"}
 CANDIDATE_KEYS = {"driver_id", "name", "group", "pickup_km", "pickup_min", "value",
-                  "pay_penalty", "access_penalty", "future", "score", "hours_week",
+                  "pay_penalty", "access_penalty", "future", "rider", "score", "hours_week",
                   "rate", "pay_rate", "busy_share", "chosen"}
 METRICS_KEYS = {"rate_ratio", "rate_ft", "rate_pt", "rate_var", "rate_within",
                 "rate_between", "gini_rate", "util_var", "idle_now", "avg_wait_min",
@@ -262,15 +262,16 @@ def test_surge_scales_background_requests(make):
     assert counts[2.0] >= int(1.6 * counts[1.0])
 
 
-def test_a_request_expires_after_900_s_without_a_driver(make, rt):
+def test_a_request_expires_after_two_minutes_without_a_driver(make, rt):
     eng = make()
+    assert eng.patience_s == 120
     eng.set_surge(0.0)
     _only_online(eng, keep=())
     eng.step(5.0)
     ride = eng.request_ride(_place_in(rt, 0), _place_in(rt, 2))
     q = eng.quote(_place_in(rt, 0), _place_in(rt, 2))
     assert q["pickup_eta_min"] is None
-    eng.step(899.0)
+    eng.step(119.0)
     assert eng.ride(ride["id"])["status"] == "searching"
     eng.step(1.0)
     r = eng.ride(ride["id"])
@@ -442,11 +443,14 @@ def test_declined_ride_returns_to_waiting_and_skips_that_driver(make, rt):
     p = eng.decline_offer(oid)
     assert p["status"] == "idle" and p["offer"] is None
     assert eng.ride(rid)["status"] == "searching"
-    eng.step(120.0)
+    left = eng._rides[rid].expires_at - eng.t
+    eng.step(left - 1.0)                                # three more rounds, to the last second
     assert eng.ride(rid)["status"] == "searching"      # never offered to Ramesh again
     assert eng.persona(ramesh)["offer"] is None
+    eng.step(1.0)                                       # nobody else is online: it expires
+    assert eng.ride(rid)["status"] == "expired"
     kinds = [e["kind"] for e in eng.drain_events() if e["ride_id"] == rid]
-    assert kinds == ["requested", "offer", "declined"]
+    assert kinds == ["requested", "offer", "declined", "expired"]
 
 
 def test_offer_times_out_on_the_real_clock(make, rt):
@@ -542,7 +546,8 @@ def test_set_algorithm_keeps_earnings_and_decisions(make):
         eng.set_algorithm("no-such-rule")
 
 
-def test_decision_candidates_match_registry_explain(make, rt, monkeypatch):
+@pytest.mark.parametrize("algo", ["ours", "ours_riders"])
+def test_decision_candidates_match_registry_explain(make, rt, monkeypatch, algo):
     calls = []
     orig = R.explain
 
@@ -552,7 +557,7 @@ def test_decision_candidates_match_registry_explain(make, rt, monkeypatch):
         return out
 
     monkeypatch.setattr(R, "explain", spy)
-    eng = make("ours")
+    eng = make(algo)
     eng.set_surge(2.0)
     eng.step(4 * 3600.0)
     ids = [e["decision_id"] for e in eng.drain_events() if e["kind"] == "assigned"]
@@ -562,7 +567,7 @@ def test_decision_candidates_match_registry_explain(make, rt, monkeypatch):
         d = eng.decision(did)
         assert set(d) == DECISION_KEYS and isinstance(d["explanation"], str)
         assert d["explanation"].endswith(".")
-        mine = [c for c in calls if c[0] == "ours" and c[1] == d["ride_id"]][-1][2]
+        mine = [c for c in calls if c[0] == algo and c[1] == d["ride_id"]][-1][2]
         by_id = {r["driver_id"]: r for r in mine}
         cands = d["candidates"]
         assert cands and all(set(c) == CANDIDATE_KEYS for c in cands)
@@ -571,6 +576,14 @@ def test_decision_candidates_match_registry_explain(make, rt, monkeypatch):
             r = by_id[c["driver_id"]]
             for key in ("score", "value", "pay_penalty", "access_penalty", "future"):
                 assert c[key] == pytest.approx(r[key], abs=1e-6), key
+            assert c["rider"] == pytest.approx(r.get("rider", 0.0), abs=1e-6)
+            assert c["score"] == pytest.approx(c["value"] - c["pay_penalty"]
+                                               - c["access_penalty"] + c["future"]
+                                               + c["rider"], abs=1e-5)
+            if algo == "ours":
+                assert c["rider"] == 0.0
+            else:
+                assert c["future"] == 0.0 and c["rider"] > 0.0
         chosen = [c for c in cands if c["chosen"]]
         assert len(chosen) == 1 and chosen[0]["driver_id"] == d["chosen_driver_id"]
         top8 = {r["driver_id"] for r in mine[:8]}
@@ -1064,7 +1077,8 @@ def test_a_rider_ride_is_never_left_waiting_with_a_free_driver_in_reach(make, rt
     assert cf is not None and cf["chosen_driver_id"] is not None
 
 
-def test_a_background_ride_is_served_after_two_minutes(make, rt, monkeypatch):
+def test_a_background_ride_is_served_at_its_last_round_before_it_runs_out(make, rt,
+                                                                          monkeypatch):
     eng = make("ours")
     _refuse_everything(monkeypatch, eng)
     eng.step(3 * 3600.0)                       # the tiny city gets a few rides an hour
@@ -1072,22 +1086,101 @@ def test_a_background_ride_is_served_after_two_minutes(make, rt, monkeypatch):
     assert served, "a waiting background ride should have been served"
     for d in served:
         ride = eng._find_ride(d["ride_id"])
-        waited = d["t"] - ride.requested_at
-        assert eng.guarantee_after_s - 1e-6 <= waited < eng.guarantee_after_s + 31.0
-        assert "minutes of waiting" in d["explanation"]
+        # the last dispatch round before the 2-minute expiry, never earlier
+        assert ride.expires_at - eng.dispatch_interval_s < d["t"] <= ride.expires_at + 1e-9
+        assert d["t"] - ride.requested_at <= eng.patience_s + 1e-9
+        assert "before its 2 minutes run out" in d["explanation"]
 
 
-def test_pickup_radius_grows_for_a_rider_ride_nobody_can_reach(make, rt):
+def test_the_pickup_reach_never_grows_and_an_unreachable_ride_expires_in_two_minutes(make, rt):
     eng = make("nearest")
     eng.set_surge(0.0)
     v = _idle_driver(eng)
     o = int(eng.node[v])
     eng.max_pickup_km = 0.6 * float(rt.scenario.graph.intra[o])    # even the same zone is too far
     rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
-    eng.step(35.0)
+    eng.step(119.0)
     assert eng.ride(rid)["status"] == "searching"
-    eng.step(150.0)                                  # +50% a minute, up to 2x
-    assert eng.ride(rid)["status"] in ("arriving", "offered", "on_trip")
+    eng.step(1.0)
+    r = eng.ride(rid)
+    assert r["status"] == "expired" and r["driver"] is None and r["decision_id"] is None
+    assert not hasattr(eng, "radius_growth_per_min") and not hasattr(eng, "radius_max_factor")
+
+
+def _waiting_next_to_a_free_driver(eng) -> list[int]:
+    """Searching rides that a free driver (not one who declined them) could reach."""
+    free = np.flatnonzero(eng._free_mask())
+    out = []
+    for ride in eng._waiting.values():
+        if ride.status != "searching":
+            continue
+        ok = [v for v in free if v not in ride.declined
+              and eng.graph.dist[int(eng.node[v]), ride.o] <= eng.max_pickup_km]
+        if ok:
+            out.append(ride.id)
+    return out
+
+
+def _rounds(eng, n: int):
+    """Step to the next dispatch boundary, then n rounds; yields after each round."""
+    dt = float(eng.dispatch_interval_s)
+    eng.step(math.ceil(eng.t / dt - 1e-9) * dt - eng.t)
+    for _ in range(n):
+        eng.step(dt)
+        yield
+
+
+def test_fairfare_riders_never_leaves_a_ride_waiting_next_to_a_free_driver(make, rt):
+    eng = make("ours_riders")
+    eng.set_surge(3.0)
+    left = [len(_waiting_next_to_a_free_driver(eng)) for _ in _rounds(eng, 4 * 120)]
+    assert len(left) == 480 and sum(left) == 0          # four hours, round by round
+    decs = list(eng._decisions.values())
+    assert len(decs) > 20
+    assert not any("would normally let the ride wait" in d["explanation"] for d in decs)
+    # FairFare without the rider term, in the same city, does leave rides next to free
+    # drivers between the rounds where the service guarantee steps in
+    old = make("ours")
+    old.set_surge(3.0)
+    assert sum(len(_waiting_next_to_a_free_driver(old)) for _ in _rounds(old, 4 * 120)) > 0
+
+
+def test_fairfare_riders_sends_the_least_costly_driver_when_every_score_is_below_zero(
+        make, rt, monkeypatch):
+    eng = make("ours_riders")
+    eng.set_surge(0.0)
+    eng.step(5.0)
+    o = int(eng.node[_idle_driver(eng)])
+    # a rider term so negative that every pairing scores below zero
+    monkeypatch.setattr(eng.policy, "rider_bonus",
+                        lambda ctx: np.full(len(ctx.req_o), -1e6), raising=False)
+    rid = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(25.0)
+    r, dec = _decision_of(eng, rid)
+    assert r["status"] in ("arriving", "offered")
+    assert all(c["score"] < 0 for c in dec["candidates"])
+    assert dec["explanation"].startswith(
+        "Every pairing for this ride scored at or below zero, but FairFare + riders never "
+        "leaves a rider waiting next to a free driver, so it goes ahead. ")
+    assert "would normally let the ride wait" not in dec["explanation"]   # no guarantee needed
+    chosen = next(c for c in dec["candidates"] if c["chosen"])
+    assert chosen["score"] == max(c["score"] for c in dec["candidates"])   # the least costly
+
+
+def test_the_rider_term_sees_how_much_of_the_two_minutes_each_ride_has_waited(make, rt):
+    eng = make("ours_riders")
+    eng.set_surge(0.0)
+    eng.step(5.0)
+    o = int(eng.node[_idle_driver(eng)])
+    a = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    eng.step(60.0)
+    b = eng.request_ride(_place_in(rt, o), _place_in(rt, _far_zone(rt, o)))["id"]
+    rows = [eng._rides[a], eng._rides[b]]
+    ctx, _, _ = eng._context(rows, np.flatnonzero(eng._free_mask()), eng._profile_now())
+    want = [(eng.t - r.requested_at) / eng.patience_s for r in rows]
+    assert np.allclose(ctx.req_wait_frac, np.clip(want, 0.0, 1.0))
+    bonus = eng.policy.rider_bonus(ctx)
+    assert bonus[0] > bonus[1] > 0
 
 
 # ---------------------------------------------------------------- every driver

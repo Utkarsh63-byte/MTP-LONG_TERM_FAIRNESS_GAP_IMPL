@@ -297,23 +297,6 @@ def _obs(**kw):
     return C.Observation(**base)
 
 
-def test_highest_demand_heuristic_moves_only_for_clearly_more_demand():
-    pol = C.make_policy("demand", C.RepositionConfig(demand_margin=1.2))
-    assert pol.choose(_obs(), None)[0] == 2
-    assert pol.choose(_obs(demand=np.array([8.0, 6.0, 9.0])), None)[0] == 0   # 9 < 1.2 x 8
-    assert pol.choose(_obs(demand=np.array([5.5, 6.0, 9.0]),
-                           mask=np.array([True, True, False])), None)[0] == 0  # 6 < 1.2 x 5.5
-    assert pol.choose(_obs(mask=np.array([True, True, False])), None)[0] == 1  # 6 >= 1.2 x 5
-    assert pol.choose(_obs(demand=np.array([1.0, 9.0, 9.0])), None)[0] == 1    # tie: nearer
-
-
-def test_random_policy_picks_uniformly_among_feasible_actions():
-    pol = C.make_policy("random", C.RepositionConfig())
-    m = np.array([True, False, True])
-    picks = [pol.choose(_obs(mask=m), np.random.default_rng([5, i]))[0] for i in range(300)]
-    assert set(picks) == {0, 2} and min(picks.count(0), picks.count(2)) > 100
-
-
 def test_rl_policy_uses_the_table(tmp_path):
     cfg = C.RepositionConfig(min_visits=2)
     q = C.QTable(n_states=1, n_actions=3)
@@ -329,5 +312,9 @@ def test_rl_policy_uses_the_table(tmp_path):
     with pytest.raises(ValueError):
         C.make_policy("teleport", cfg)
     assert C.make_policy("off", cfg) is None
-    assert set(C.MODES) == {"off", "rl", "demand", "random"}
+    assert C.MODES == C.LIVE_MODES == ("off", "rl")        # the heuristics are gone
+    for gone in ("demand", "random"):
+        with pytest.raises(ValueError):
+            C.make_policy(gone, cfg)
+        assert gone not in C.MODE_NAMES
     assert all(math.isfinite(v) for v in info["q"])

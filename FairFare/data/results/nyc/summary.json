@@ -1,6 +1,6 @@
 {
  "city": "nyc",
- "created": "2026-11-15T20:08:49",
+ "created": "2026-11-24T03:38:56",
  "unit": "money",
  "episodes": 60,
  "algorithms": [
@@ -12,6 +12,7 @@
   "brp",
   "kang",
   "ours",
+  "ours_riders",
   "ours_hungarian"
  ],
  "skipped": {},
@@ -19,15 +20,16 @@
  "dispatch": "train tables (trips before the test week)",
  "world": "all trips",
  "seconds": {
-  "nearest": 0.25,
-  "greedy_eff": 0.28,
-  "greedy": 0.34,
-  "reassign": 0.33,
-  "laf": 0.25,
-  "brp": 0.71,
-  "kang": 0.67,
-  "ours": 1.24,
-  "ours_hungarian": 0.8
+  "nearest": 0.19,
+  "greedy_eff": 0.2,
+  "greedy": 0.24,
+  "reassign": 0.23,
+  "laf": 0.18,
+  "brp": 0.5,
+  "kang": 0.49,
+  "ours": 0.65,
+  "ours_riders": 0.36,
+  "ours_hungarian": 0.34
  },
  "notes": [
   "Full test week 2016-03-25 to 2016-03-31: 200 drivers, 6,604 requests (sample rate 0.0030, offered load 0.60).",

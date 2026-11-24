@@ -57,9 +57,11 @@ export const SHAPES = {
   Decision: ['id', 't', 'clock', 'ride_id', 'algorithm', 'algorithm_name', 'chosen_driver_id',
     'chosen_name', 'candidates', 'counterfactual', 'explanation'],
   Counterfactual: ['algorithm', 'algorithm_name', 'chosen_driver_id', 'chosen_name', 'candidates'],
-  // rate = value per hour so far (what the rule balances); pay_rate = take-home pay per hour so far
+  // rate = value per hour so far (what the rule balances); pay_rate = take-home pay per hour so far;
+  // rider = FairFare + riders' rider term (0 for every other rule); score = value - pay_penalty
+  // - access_penalty + future + rider
   Candidate: ['driver_id', 'name', 'group', 'pickup_km', 'pickup_min', 'value', 'pay_penalty',
-    'access_penalty', 'future', 'score', 'hours_week', 'rate', 'pay_rate', 'busy_share', 'chosen'],
+    'access_penalty', 'future', 'rider', 'score', 'hours_week', 'rate', 'pay_rate', 'busy_share', 'chosen'],
   // rate_* = value per hour (the thesis measure the rules balance); pay_* = take-home pay per hour
   Metrics: ['rate_ratio', 'rate_ft', 'rate_pt', 'rate_var', 'rate_within', 'rate_between',
     'gini_rate', 'util_var', 'idle_now', 'avg_wait_min', 'service_rate', 'total_value',

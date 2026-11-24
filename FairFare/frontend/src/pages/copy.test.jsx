@@ -231,7 +231,7 @@ describe('copy audit: the strings this update rewrote', () => {
     const r = await backend.requestRide(s.suggested_pickup, geo.places[2]);
     engine.step(901);
     const expired = engine.drainEvents().find((e) => e.kind === 'expired' && e.ride_id === r.id);
-    expect(expired.text).toMatch(/^Ride #\d+ at .+ expired after 15 minutes without a driver$/);
+    expect(expired.text).toMatch(/^Ride #\d+ at .+ expired after 2 minutes without a driver$/);
   });
 });
 

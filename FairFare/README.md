@@ -43,7 +43,8 @@ ended 2 hours before the start).
 1. **Home**: keep New York City (the thesis data) or pick Chicago / Bengaluru. In
    *Choose the dispatch rule*, the card on the right says what the selected rule
    calls fair, how it matches, which thesis gaps it closes and what it did in the
-   city's offline week. Keep *FairFare*, then *Start live demo*.
+   city's offline week. Keep *FairFare + riders* (the default), then *Start live
+   demo*.
 2. **Rider tab**: the pickup is set next to the drivers open in a Driver tab. Search
    any place (city places first, then OpenStreetMap), or tap the map. Request.
 3. **Driver tab**: if the rule picks this driver, the offer pops up with a 15-second
@@ -51,8 +52,8 @@ ended 2 hours before the start).
    it. If the rule picked someone else, this tab says so: "A rider's ride went to
    Suresh · Why?". Every ride competes with the whole fleet, so this happens often.
 4. **Rider tab**: *Why this driver?* shows every candidate's score, split into
-   value, pay penalty, access penalty and future value, plus what the old rule
-   would have done.
+   value, pay penalty, access penalty and future value (for FairFare + riders: the
+   rider term instead of the future value), plus what the old rule would have done.
 5. **Control room**: switch the rule to *Old rule: Kang et al.* and book again.
    Watch *Per hour, part-time ÷ full-time*: value (the thesis measure) and
    take-home pay, 1.00 = equal. The story buttons (*Ramesh or Suresh?*, *Rush hour*,
@@ -60,13 +61,17 @@ ended 2 hours before the start).
 6. **Compare**: the whole offline week, old rule vs FairFare, hour by hour.
 
 **How rides are matched.** Every 30 seconds the rule sees every waiting ride and
-every free driver within reach, Rider-tab rides included; nobody is favoured. A
-rule may decline every pairing (every score at or below zero, the research model's
-"no action"). A live service cannot leave a rider standing next to a free driver,
-so the app's **service guarantee** then sends the rule's own best-ranked driver
-(one whose trip pays first): at once for a Rider-tab ride, after 2 minutes for a
-background ride. It is the same for every rule, it is always on, and *Why this
-driver?* says when it happened. It is an app service layer, not part of the thesis.
+every free driver within the city's pickup reach, Rider-tab rides included; nobody
+is favoured. **A rider waits at most 2 minutes for a driver**; with nobody in reach
+by then the ride expires ("No driver reached you in time"). The pickup reach never
+grows, so a rider is never sent a driver 20 minutes away. The default rule,
+**FairFare + riders**, never leaves a rider next to a free driver who can reach
+them. Other rules may decline every pairing (every score at or below zero, the
+research model's "no action"); for them the app's **service guarantee** sends the
+rule's own best-ranked driver (one whose trip pays first): at once for a Rider-tab
+ride, at its last round before the 2 minutes run out for a background ride. It is
+the same for every rule, always on, and *Why this driver?* says when it happened.
+It is an app service layer, not part of the thesis.
 
 ## Cities
 
@@ -92,7 +97,7 @@ Two things worth knowing before presenting outside New York:
   offline week's Friday evening, 0.82 to 1.07 at the same three test starts) and
   catch up by Sunday (1.03).
 
-## Results (offline week, 9 rules, `data/results/`)
+## Results (offline week, 10 rules, `data/results/`)
 
 PT / FT value per hour at the end of the test week (1.00 = equal):
 
@@ -103,14 +108,31 @@ PT / FT value per hour at the end of the test week (1.00 = equal):
 | Bengaluru (synthetic) | 1.25 | 1.03 | 19.6% |
 
 The dispatcher only sees travel tables built from trips before the test week;
-outcomes use tables from every trip. All 9 rules, with between-group variance,
+outcomes use tables from every trip. All 10 rules, with between-group variance,
 take-home pay ratios, service rate and more, are on the **Results** page and in the
 handbook. FairFare does not serve more riders: its service rate is a little below
 the old rule's (New York 62.5% against 65.0%).
 
-The nine rules: *used by apps* (Nearest driver, Greedy value only), *from papers*
+**FairFare + riders (Gap 3, the app's default rule)** counts riders too: FairFare's
+fair scores without the learned future value, a rider term that grows while a rider
+waits, one optimal matching, and no refusals. It was chosen in the research lab on
+training weeks only ([docs/RESEARCH_LAB.md](docs/RESEARCH_LAB.md)); its offline week
+equals the lab's rule array for array.
+
+| | Riders served: old rule / FairFare / FairFare + riders | Value vs FairFare | PT/FT value per hour | PT/FT take-home pay |
+|---|---|---|---|---|
+| New York City | 65.0% / 62.5% / **97.6%** | +7.4% | 0.96 | 0.97 |
+| Chicago | 39.8% / 38.3% / **96.9%** | +23.6% | 1.02 | 0.95 |
+| Bengaluru (synthetic) | 53.3% / 51.0% / **77.3%** | +28.8% | 1.10 | 1.43 |
+
+The cost is pay fairness where trips are scarce: in Bengaluru its value-per-hour
+ratio is 1.10 (FairFare 1.03, old rule 1.25) and its take-home pay ratio 1.43
+(FairFare 1.27, old rule 1.32).
+
+The ten rules: *used by apps* (Nearest driver, Greedy value only), *from papers*
 (Greedy with the paper's fairness, REASSIGN, LAF, Balance Ride-Pooling, Kang et al.),
-*the thesis* (FairFare), *new extension* (FairFare + optimal matching).
+*the thesis* (FairFare, FairFare + riders), *new extension* (FairFare + optimal
+matching).
 
 ## Repositioning (a second RL layer)
 
@@ -121,7 +143,7 @@ and a forecast week only, then used live. In the **Control room**, *Repositionin
 switches between Off (the default, the thesis setting) and RL; moving cars get a ring and a dashed path to their outlined destination
 zone, every move has a *why*, and the panel shows distance, cost, idle time and
 demand coverage. A ride given to a moving car interrupts the move. The dispatcher
-is unchanged.
+is unchanged; the table is trained with the default rule, FairFare + riders.
 
 ```sh
 cd FairFare/backend
@@ -129,18 +151,19 @@ cd FairFare/backend
 ../.venv/bin/python -m fairfare.reposition.experiments all --seeds 3  # about 1 min
 ```
 
-Offline (test week, 3 seeds), RL against no repositioning: served +4.8 / +5.2 /
-+2.6 points (New York / Chicago / Bengaluru), less idle time and lower busy-share
-variance on every seed, total value about equal, but **net value lower** (-13 % /
--7 % / -6 %) once the empty kilometres are paid for, and no change in the PT/FT
-value-per-hour ratio. Formulation, all tables and limitations:
+Offline (test week, 3 seeds, dispatcher FairFare + riders), RL against no
+repositioning: served +0.2 / +0.5 / -0.04 points (New York / Chicago / Bengaluru),
+less idle time on every seed, total value +1.2 % / +5.7 % / -0.7 %, but **net value
+lower in every city** (-2.6 % / -0.8 % / -3.8 %) once the empty kilometres are paid
+for. With riders counted in dispatch there is little left for repositioning to fix,
+so it stays off by default. Formulation, all tables and limitations:
 [docs/REPOSITIONING.md](docs/REPOSITIONING.md).
 
 ## Algorithm handbook
 
 `docs/handbook/FairFare_Algorithm_Handbook.pdf` (and `.docx`): every rule with
 intuition, formula, pseudo-code, a computed worked example (Ramesh, Suresh and
-Mohan), results per city, limitations and a 35-question drill. Rebuild with
+Mohan), results per city, limitations and a 36-question drill. Rebuild with
 `cd backend && ../.venv/bin/python -m fairfare.handbook.make`.
 
 ## Maps and search
@@ -161,6 +184,7 @@ cd FairFare/backend
 ../.venv/bin/python -m fairfare.cities build chicago    # downloads ~290 MB once (about 6 min)
 ../.venv/bin/python -m fairfare.cities build bengaluru  # synthetic, seconds
 ../.venv/bin/python -m fairfare.training all            # about 8 min for the three cities
+../.venv/bin/python -m fairfare.training all --rider-term   # FairFare + riders' U only (seconds)
 ../.venv/bin/python -m fairfare.experiments all         # offline results, seconds
 ```
 
@@ -192,7 +216,7 @@ docs/               CONTRACTS.md (every shape), specs/, handbook/, screenshots/
 
 * *Port 8000 is busy*: an older server is running; stop it or use `PORT=8001 scripts/run.sh`.
 * *A ride stays "searching"*: check the clock is running (Play in the Control room).
-  With nobody in reach, a Rider-tab ride's pickup radius grows 50% a minute, up to
-  twice the city's; a ride nobody can reach expires after 15 minutes.
+  A ride gets a driver within 2 minutes or expires; with no free driver within the
+  city's pickup reach it expires ("No driver reached you in time").
 * *The clock stopped*: a session replays 7 days of data and ends 1 to 2 days after it
   started; *Restart live demo* on the home page starts again at the current local time.

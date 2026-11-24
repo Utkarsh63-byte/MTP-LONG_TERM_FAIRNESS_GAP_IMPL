@@ -16,11 +16,11 @@ from fairfare.algorithms import learn as L
 from fairfare.algorithms import registry as R
 
 CONTRACT_IDS = ["nearest", "greedy_eff", "greedy", "reassign", "laf", "brp",
-                "kang", "ours", "ours_hungarian"]
+                "kang", "ours", "ours_riders", "ours_hungarian"]
 ALGO_KEYS = {"id", "name", "family", "how", "formula", "strengths", "weaknesses", "paper",
              "choice", "choice_name", "steps", "verdict"}
 CONCEPT_IDS = {"pay_vs_value", "utility", "variance", "totals_vs_rate", "utilisation",
-               "omega", "value_table", "matching", "leakage"}
+               "omega", "value_table", "matching", "riders", "leakage"}
 DROPPED = ("hungarian", "maxmin_rate", "Batch optimal matching", "Max-min", "max-min",
            "nash_hours", "Nash")
 
@@ -164,8 +164,9 @@ def test_score_rows_add_up(learn):
             for r in s["rows"]:
                 if {"value", "pay_penalty", "access_penalty", "future", "score"} <= set(r):
                     assert r["score"] == pytest.approx(
-                        r["value"] - r["pay_penalty"] - r["access_penalty"] + r["future"],
-                        abs=1e-6), a["id"]
+                        r["value"] - r["pay_penalty"] - r["access_penalty"] + r["future"]
+                        + r.get("rider", 0.0), abs=1e-6), a["id"]
+                    assert ("rider" in r) == (a["id"] == "ours_riders"), a["id"]
                     checked += 1
     assert checked >= 3 * len(CONTRACT_IDS)
 
@@ -219,3 +220,39 @@ def test_td_demo_is_the_momaql_update(learn):
         vals = [it["v_after"] for it in its if it["state"] == sid]
         assert vals == sorted(vals) and vals[-1] < goal + 1e-9
         assert td["final"][sid] == pytest.approx(vals[-1])
+
+
+# --------------------------------------------------------------------------
+# FairFare + riders (Gap 3)
+# --------------------------------------------------------------------------
+def test_fairfare_riders_steps_show_the_rider_term_it_used(learn):
+    a = _by_id(learn)["ours_riders"]
+    w = L.toy_world()
+    U = L.toy_trip_value(w)
+    rows = [r for s in a["steps"] for r in s["rows"] if "rider" in r and "score" in r]
+    assert rows and all(r["future"] == 0.0 for r in rows)
+    assert all(r["rider"] == pytest.approx(0.5 * U) for r in rows)      # just asked: w = 0
+    term = next(s for s in a["steps"] if s["title"] == "The rider term")["rows"]
+    assert [round(r["share_of_wait"], 2) for r in term] == [0.0, 0.5, 1.0]
+    assert [r["rider"] for r in term] == pytest.approx([0.5 * U, 0.75 * U, U])
+    # one ride: the rider term is the same for every driver, so FairFare's choice stands
+    assert a["choice"] == _by_id(learn)["ours"]["choice"]
+    assert a["learned"] is False and "FairFare + riders" in a["verdict"]
+
+
+def test_the_riders_concept_is_a_refusal_fairfare_makes_and_fairfare_riders_fixes(learn):
+    from fairfare.engine.live import first_name
+
+    w = L.toy_world()
+    rx = L._riders_example(w)
+    assert rx["ours"]["chosen"] is None                                  # FairFare refuses
+    assert all(r["score"] <= 0 for r in rx["ours"]["rows"]) and len(rx["ours"]["rows"]) == 2
+    chosen = rx["ours_riders"]["chosen"]
+    assert chosen is not None                                            # ... riders serves
+    U = L.toy_trip_value(w)
+    by = {r["driver_id"]: r for r in rx["ours_riders"]["rows"]}
+    old = {r["driver_id"]: r for r in rx["ours"]["rows"]}
+    assert by[chosen]["score"] == pytest.approx(old[chosen]["score"] + 0.5 * U)
+    c = next(x for x in learn["concepts"] if x["id"] == "riders")
+    assert "sends nobody" in c["text"] and first_name(w.names[chosen]) in c["text"]
+    assert "Gap 3" in c["title"]

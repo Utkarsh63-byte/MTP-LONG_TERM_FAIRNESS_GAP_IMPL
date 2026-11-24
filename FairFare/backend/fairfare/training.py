@@ -12,7 +12,11 @@ Balance Ride-Pooling trains on the real training week only (it has no view of
 future demand); Kang et al. and FairFare also train on a synthetic week drawn
 from a seasonal-naive forecast (demand at the same hour one week earlier).
 
+FairFare + riders learns no table; it needs one number from the training week,
+its rider term's trip value U (``rider_term.json``), computed after FairFare.
+
 Run:  ../.venv/bin/python -m fairfare.training nyc --episodes 60
+      ../.venv/bin/python -m fairfare.training all --rider-term   (U only, no retraining)
 """
 from __future__ import annotations
 
@@ -98,8 +102,44 @@ def train_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
                               "seconds": meta["seconds"]}
         say(f"{bundle.id}: trained {algo} in {secs:.0f}s, "
             f"{meta['states_visited']}/{meta['states_total']} states visited")
+    if "ours" in algos:
+        ref = _save_rider_term(bundle, cfg, real, mdir, unit, om["sample_rate"])
+        out["rider_term"] = {"U": ref["U"], "trips": ref["trips"]}
+        say(f"{bundle.id}: rider term U = {ref['U']:.4g} (FairFare's typical trip on the "
+            f"training week, {ref['trips']} trips)")
     out["seconds"] = round(time.perf_counter() - t0, 1)
     return out
+
+
+def _save_rider_term(bundle, cfg, real, mdir: Path, unit: str, sample_rate: float) -> dict:
+    from .algorithms import new_policies as NP
+
+    ref = NP.rider_reference(cfg, real, mdir)
+    ref.update({"city": bundle.id, "unit": unit, "sample_rate": float(sample_rate),
+                "created": datetime.now().isoformat(timespec="seconds")})
+    _write_json(mdir / NP.RIDER_FILE, ref)
+    return ref
+
+
+def train_rider_term(city_id: str | None = None, *, bundle_path=None, models_dir=None,
+                     unit: str = "money", log=None) -> dict:
+    """Compute only FairFare + riders' rider term from already trained models
+    (the saved omegas and FairFare's table), without retraining anything."""
+    say = log or (lambda msg: None)
+    bundle = (load_bundle_from_path(bundle_path) if bundle_path is not None
+              else load_bundle(city_id))
+    mdir = Path(models_dir) if models_dir is not None else paths.models_dir(bundle.id)
+    om = A.read_omegas(mdir, unit)
+    if om is None or not (mdir / "ours.npz").exists():
+        raise FileNotFoundError(f"train {bundle.id} first: the rider term needs its omegas "
+                                f"and FairFare's table in {mdir}")
+    cfg = A.make_config(bundle.meta, unit)
+    A.apply_omegas(cfg, om)
+    test_sc = A.build_scenario(bundle, cfg, "test")
+    real, _ = training_scenarios(bundle, cfg, test_sc, om["sample_rate"])
+    ref = _save_rider_term(bundle, cfg, real, mdir, unit, om["sample_rate"])
+    say(f"{bundle.id}: rider term U = {ref['U']:.6g} from {ref['trips']} training-week trips")
+    return ref
 
 
 def main(argv=None) -> int:
@@ -107,10 +147,15 @@ def main(argv=None) -> int:
     ap.add_argument("city", choices=paths.CITY_IDS + ["all"])
     ap.add_argument("--episodes", type=int, default=60)
     ap.add_argument("--unit", default="money", choices=["money", "distance"])
+    ap.add_argument("--rider-term", action="store_true",
+                    help="only compute FairFare + riders' rider term from the saved models")
     args = ap.parse_args(argv)
     quiet_research_logs()
     cities = paths.CITY_IDS if args.city == "all" else [args.city]
     for c in cities:
+        if args.rider_term:
+            train_rider_term(c, unit=args.unit, log=lambda m: print(m, flush=True))
+            continue
         res = train_city(c, episodes=args.episodes, unit=args.unit,
                          log=lambda m: print(m, flush=True))
         print(json.dumps({k: v for k, v in res.items() if k != "omegas"}, indent=1))

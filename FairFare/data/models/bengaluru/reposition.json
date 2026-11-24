@@ -2,7 +2,7 @@
  "city": "bengaluru",
  "episodes": 40,
  "variants": 3,
- "dispatcher": "ours",
+ "dispatcher": "ours_riders",
  "unit": "money",
  "trained_on": [
   "training week",
@@ -11,8 +11,8 @@
  "tables": "travel tables from trips before the test week (world and dispatcher)",
  "forecast": "seasonal naive, 2 week(s) of lags of 168 h or more",
  "refs": {
-  "trip_value": 238.6766376362213,
-  "rate_per_hour": 38.868732947060515,
+  "trip_value": 225.01696973417828,
+  "rate_per_hour": 52.86229883056053,
   "slot_minutes": 5.0
  },
  "config": {
@@ -46,298 +46,297 @@
   "epsilon_end": 0.05,
   "episodes": 40,
   "seed": 20260812,
-  "min_visits": 5,
-  "demand_margin": 1.2
+  "min_visits": 5
  },
  "kernel_km": 3.2715505361557007,
- "states_visited": 24388,
+ "states_visited": 23851,
  "states_total": 46656,
- "pairs_visited": 84854,
- "updates": 4327595,
+ "pairs_visited": 84138,
+ "updates": 3986884,
  "history": [
   {
    "episode": 1,
    "epsilon": 0.4,
-   "mean_reward": -0.03851937765596574,
-   "moves": 8804,
-   "value": 550757.7436790466
+   "mean_reward": -0.045061307003431486,
+   "moves": 9029,
+   "value": 681511.0389900208
   },
   {
    "episode": 2,
    "epsilon": 0.3888,
-   "mean_reward": -0.03856564458189763,
-   "moves": 8582,
-   "value": 546314.6364364624
+   "mean_reward": -0.04533344135501509,
+   "moves": 8811,
+   "value": 670616.4331054688
   },
   {
    "episode": 3,
    "epsilon": 0.3776,
-   "mean_reward": -0.040151610060926206,
-   "moves": 8635,
-   "value": 538351.6617622375
+   "mean_reward": -0.05017656934788517,
+   "moves": 8966,
+   "value": 679801.0384407043
   },
   {
    "episode": 4,
    "epsilon": 0.3663,
-   "mean_reward": -0.03966808687440781,
-   "moves": 8455,
-   "value": 544744.7648124695
+   "mean_reward": -0.04519417646204397,
+   "moves": 8641,
+   "value": 695281.1942825317
   },
   {
    "episode": 5,
    "epsilon": 0.3551,
-   "mean_reward": -0.03837738085035445,
-   "moves": 8412,
-   "value": 548699.068698883
+   "mean_reward": -0.04401124989911276,
+   "moves": 8470,
+   "value": 675433.3475608826
   },
   {
    "episode": 6,
    "epsilon": 0.3439,
-   "mean_reward": -0.03928206023421246,
-   "moves": 8484,
-   "value": 543177.0329475403
+   "mean_reward": -0.048905827360932054,
+   "moves": 8599,
+   "value": 667858.6892127991
   },
   {
    "episode": 7,
    "epsilon": 0.3327,
-   "mean_reward": -0.03787989776590023,
-   "moves": 8169,
-   "value": 546064.6157913208
+   "mean_reward": -0.043412983610318825,
+   "moves": 8417,
+   "value": 691985.5721817017
   },
   {
    "episode": 8,
    "epsilon": 0.3215,
-   "mean_reward": -0.036692422349421376,
-   "moves": 8036,
-   "value": 534033.5569381714
+   "mean_reward": -0.041799151412424074,
+   "moves": 8153,
+   "value": 675109.6404342651
   },
   {
    "episode": 9,
    "epsilon": 0.3103,
-   "mean_reward": -0.03769101630228458,
-   "moves": 8206,
-   "value": 544745.3580207825
+   "mean_reward": -0.04653232264362522,
+   "moves": 8264,
+   "value": 675124.8163871765
   },
   {
    "episode": 10,
    "epsilon": 0.299,
-   "mean_reward": -0.03720626197803801,
-   "moves": 8095,
-   "value": 546267.4704551697
+   "mean_reward": -0.042454559907244206,
+   "moves": 8140,
+   "value": 708129.5952720642
   },
   {
    "episode": 11,
    "epsilon": 0.2878,
-   "mean_reward": -0.03629689002409056,
-   "moves": 8036,
-   "value": 550375.2117424011
+   "mean_reward": -0.04081538323423003,
+   "moves": 7934,
+   "value": 679183.3325252533
   },
   {
    "episode": 12,
    "epsilon": 0.2766,
-   "mean_reward": -0.037011411132927496,
-   "moves": 8038,
-   "value": 542626.7108001709
+   "mean_reward": -0.045024533246072494,
+   "moves": 8033,
+   "value": 668438.8606033325
   },
   {
    "episode": 13,
    "epsilon": 0.2654,
-   "mean_reward": -0.03520367410272685,
-   "moves": 7861,
-   "value": 559077.5435714722
+   "mean_reward": -0.04007812990532211,
+   "moves": 7877,
+   "value": 685327.0916938782
   },
   {
    "episode": 14,
    "epsilon": 0.2542,
-   "mean_reward": -0.035202133984730974,
-   "moves": 7808,
-   "value": 544046.1362380981
+   "mean_reward": -0.03848430039973169,
+   "moves": 7562,
+   "value": 672075.9294471741
   },
   {
    "episode": 15,
    "epsilon": 0.2429,
-   "mean_reward": -0.03597963127756342,
-   "moves": 7813,
-   "value": 544106.2294082642
+   "mean_reward": -0.04344965488897706,
+   "moves": 7837,
+   "value": 680841.8668441772
   },
   {
    "episode": 16,
    "epsilon": 0.2317,
-   "mean_reward": -0.03457770483036133,
-   "moves": 7615,
-   "value": 541124.956413269
+   "mean_reward": -0.03849915936632627,
+   "moves": 7545,
+   "value": 704894.8999633789
   },
   {
    "episode": 17,
    "epsilon": 0.2205,
-   "mean_reward": -0.03229183203368312,
-   "moves": 7447,
-   "value": 560281.8768005371
+   "mean_reward": -0.038018182468610766,
+   "moves": 7368,
+   "value": 684721.0358352661
   },
   {
    "episode": 18,
    "epsilon": 0.2093,
-   "mean_reward": -0.0334357563951055,
-   "moves": 7454,
-   "value": 533510.947719574
+   "mean_reward": -0.04032424880686182,
+   "moves": 7527,
+   "value": 670143.7514038086
   },
   {
    "episode": 19,
    "epsilon": 0.1981,
-   "mean_reward": -0.03305502050726353,
-   "moves": 7384,
-   "value": 549244.5962562561
+   "mean_reward": -0.036307140831417194,
+   "moves": 7242,
+   "value": 696041.9594612122
   },
   {
    "episode": 20,
    "epsilon": 0.1869,
-   "mean_reward": -0.03198192570167079,
-   "moves": 7168,
-   "value": 541267.5208969116
+   "mean_reward": -0.03563245915490319,
+   "moves": 7037,
+   "value": 663476.9497394562
   },
   {
    "episode": 21,
    "epsilon": 0.1756,
-   "mean_reward": -0.033050306722871334,
-   "moves": 7345,
-   "value": 535433.908946991
+   "mean_reward": -0.037330051921046,
+   "moves": 7094,
+   "value": 662166.7021980286
   },
   {
    "episode": 22,
    "epsilon": 0.1644,
-   "mean_reward": -0.030819765235825743,
-   "moves": 7087,
-   "value": 557757.853843689
+   "mean_reward": -0.03406444778349222,
+   "moves": 6834,
+   "value": 700509.7062835693
   },
   {
    "episode": 23,
    "epsilon": 0.1532,
-   "mean_reward": -0.02965386147291818,
-   "moves": 6867,
-   "value": 539221.373374939
+   "mean_reward": -0.032259468632603344,
+   "moves": 6584,
+   "value": 661718.4334640503
   },
   {
    "episode": 24,
    "epsilon": 0.142,
-   "mean_reward": -0.030365866677131856,
-   "moves": 6949,
-   "value": 539864.0156822205
+   "mean_reward": -0.03433539682076829,
+   "moves": 6654,
+   "value": 666359.981136322
   },
   {
    "episode": 25,
    "epsilon": 0.1308,
-   "mean_reward": -0.02880742291249873,
-   "moves": 6646,
-   "value": 559481.0734901428
+   "mean_reward": -0.0316161570039371,
+   "moves": 6412,
+   "value": 692318.1877250671
   },
   {
    "episode": 26,
    "epsilon": 0.1196,
-   "mean_reward": -0.026571317750028828,
-   "moves": 6374,
-   "value": 554529.5238265991
+   "mean_reward": -0.028916138583476938,
+   "moves": 6151,
+   "value": 678776.2474441528
   },
   {
    "episode": 27,
    "epsilon": 0.1083,
-   "mean_reward": -0.02711322747595774,
-   "moves": 6228,
-   "value": 543926.4420280457
+   "mean_reward": -0.030876581149123075,
+   "moves": 6053,
+   "value": 669353.3513031006
   },
   {
    "episode": 28,
    "epsilon": 0.0971,
-   "mean_reward": -0.02647964267867158,
-   "moves": 6097,
-   "value": 546161.023223877
+   "mean_reward": -0.027443859421619223,
+   "moves": 5738,
+   "value": 701592.3375778198
   },
   {
    "episode": 29,
    "epsilon": 0.0859,
-   "mean_reward": -0.023683247704653788,
-   "moves": 5824,
-   "value": 550760.1358242035
+   "mean_reward": -0.025300470816645045,
+   "moves": 5349,
+   "value": 685234.8937225342
   },
   {
    "episode": 30,
    "epsilon": 0.0747,
-   "mean_reward": -0.023584956467636635,
-   "moves": 5588,
-   "value": 544108.4061164856
+   "mean_reward": -0.026044535795903923,
+   "moves": 5205,
+   "value": 676526.0334854126
   },
   {
    "episode": 31,
    "epsilon": 0.0635,
-   "mean_reward": -0.02170979276895548,
-   "moves": 5171,
-   "value": 546156.647769928
+   "mean_reward": -0.02377198440133509,
+   "moves": 4951,
+   "value": 702151.1440620422
   },
   {
    "episode": 32,
    "epsilon": 0.0522,
-   "mean_reward": -0.018780475324241486,
-   "moves": 4685,
-   "value": 538376.1161651611
+   "mean_reward": -0.01928149588431355,
+   "moves": 4316,
+   "value": 662779.1403770447
   },
   {
    "episode": 33,
    "epsilon": 0.05,
-   "mean_reward": -0.01982774043513196,
-   "moves": 4662,
-   "value": 529096.6326599121
+   "mean_reward": -0.02096694541411259,
+   "moves": 4267,
+   "value": 670285.2955360413
   },
   {
    "episode": 34,
    "epsilon": 0.05,
-   "mean_reward": -0.019468975461761913,
-   "moves": 4543,
-   "value": 540298.9113731384
+   "mean_reward": -0.019721796711708782,
+   "moves": 4292,
+   "value": 688779.8418922424
   },
   {
    "episode": 35,
    "epsilon": 0.05,
-   "mean_reward": -0.018147084237046,
-   "moves": 4493,
-   "value": 543894.347694397
+   "mean_reward": -0.017733280430739923,
+   "moves": 4101,
+   "value": 672595.1430358887
   },
   {
    "episode": 36,
    "epsilon": 0.05,
-   "mean_reward": -0.018686642604545122,
-   "moves": 4552,
-   "value": 530451.8109588623
+   "mean_reward": -0.020154789313772348,
+   "moves": 4193,
+   "value": 672858.2067489624
   },
   {
    "episode": 37,
    "epsilon": 0.05,
-   "mean_reward": -0.019473822474313465,
-   "moves": 4621,
-   "value": 549657.2753601074
+   "mean_reward": -0.01972260572268563,
+   "moves": 4217,
+   "value": 691999.7756271362
   },
   {
    "episode": 38,
    "epsilon": 0.05,
-   "mean_reward": -0.017201373774903394,
-   "moves": 4431,
-   "value": 541319.4572715759
+   "mean_reward": -0.018362296058263148,
+   "moves": 4039,
+   "value": 663019.4257164001
   },
   {
    "episode": 39,
    "epsilon": 0.05,
-   "mean_reward": -0.018507568541248583,
-   "moves": 4493,
-   "value": 534695.7105369568
+   "mean_reward": -0.020833524641224545,
+   "moves": 4141,
+   "value": 666133.4116325378
   },
   {
    "episode": 40,
    "epsilon": 0.05,
-   "mean_reward": -0.01887367442969378,
-   "moves": 4409,
-   "value": 535003.6720962524
+   "mean_reward": -0.017642358569107282,
+   "moves": 4028,
+   "value": 671291.6937332153
   }
  ],
- "seconds": 211.4,
- "created": "2026-11-23T21:23:27",
+ "seconds": 209.5,
+ "created": "2026-11-24T03:58:02",
  "shape": [
   46656,
   7

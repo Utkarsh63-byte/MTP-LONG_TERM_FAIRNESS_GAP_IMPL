@@ -1,6 +1,6 @@
 {
  "city": "chicago",
- "created": "2026-11-15T20:08:54",
+ "created": "2026-11-24T03:39:00",
  "unit": "money",
  "episodes": 60,
  "algorithms": [
@@ -12,6 +12,7 @@
   "brp",
   "kang",
   "ours",
+  "ours_riders",
   "ours_hungarian"
  ],
  "skipped": {},
@@ -19,15 +20,16 @@
  "dispatch": "train tables (trips before the test week)",
  "world": "all trips",
  "seconds": {
-  "nearest": 0.29,
-  "greedy_eff": 0.31,
-  "greedy": 0.36,
-  "reassign": 0.47,
-  "laf": 0.27,
-  "brp": 0.62,
-  "kang": 0.64,
-  "ours": 0.83,
-  "ours_hungarian": 0.5
+  "nearest": 0.21,
+  "greedy_eff": 0.22,
+  "greedy": 0.27,
+  "reassign": 0.33,
+  "laf": 0.2,
+  "brp": 0.51,
+  "kang": 0.55,
+  "ours": 0.7,
+  "ours_riders": 0.38,
+  "ours_hungarian": 0.36
  },
  "notes": [
   "Full test week 2019-03-25 to 2019-03-31: 200 drivers, 7,422 requests (sample rate 0.0315, offered load 0.60).",

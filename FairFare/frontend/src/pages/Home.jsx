@@ -209,8 +209,10 @@ export default function Home() {
     for (const a of algos.data ?? []) (out[a.family] ||= []).push(a);
     return out;
   }, [algos.data]);
-  const algoId = algo ?? 'ours';
-  const chosen = algos.data?.find((a) => a.id === algoId) ?? algos.data?.find((a) => a.id === 'ours') ?? algos.data?.[0] ?? null;
+  // the server's default rule: FairFare + riders where the city has it, else FairFare
+  const fallback = (algos.data ?? []).find((a) => a.id === 'ours_riders' && a.trained !== false)?.id ?? 'ours';
+  const algoId = algo ?? fallback;
+  const chosen = algos.data?.find((a) => a.id === algoId) ?? algos.data?.find((a) => a.id === fallback) ?? algos.data?.[0] ?? null;
 
   const start = async () => {
     setStarting(true);

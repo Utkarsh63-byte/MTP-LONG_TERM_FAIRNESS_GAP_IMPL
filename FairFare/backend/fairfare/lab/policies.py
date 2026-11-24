@@ -53,7 +53,7 @@ class RiderTerms:
 
 def rider_aware(agent, terms=None, in_reward: bool = False,
                 future_weight: float = 1.0, idle_cost: float = 0.0, idle_updates: bool = False,
-                floor: float | None = None):
+                no_refusal: float | None = None):
     """A copy of a MOMAQL-family agent with a modified score:
 
         score' = r + future_weight * (gamma^k V[s'] - V[s]) + rider bonus
@@ -61,11 +61,12 @@ def rider_aware(agent, terms=None, in_reward: bool = False,
     ``terms``: anything with ``bonus(ctx) -> per-row array`` (``RiderTerms``, or
     the learned ``riders.RiderValue``).
 
-    ``floor`` (no refusals): every feasible pair scores at least ``floor`` > 0, so
-    a rider and a free driver in reach of each other are never both left
-    unmatched (the matching may still give a contested driver to another rider).
-    A pair that scored <= 0 is worth ~0 to the matching: it only fills drivers
-    that nothing better wants.
+    ``no_refusal`` (the typical trip value U, or None): every feasible pair keeps
+    a positive weight (``algorithms.new_policies.no_refusal_weights``, the same
+    as the app's FairFare + riders), so a rider and a free driver in reach of each
+    other are never both left unmatched (the matching may still give a contested
+    driver to another rider). A pair that scored <= 0 is worth almost nothing to
+    the matching: it only fills drivers that nothing better wants.
 
     ``idle_updates`` (training only): every slot, a free driver who got no trip
     also updates V towards ``-idle_cost + gamma * V[same state]``, so the table
@@ -81,8 +82,9 @@ def rider_aware(agent, terms=None, in_reward: bool = False,
             bonus = self._terms.bonus(ctx)[ri] if self._terms is not None else 0.0
             r_out = r + bonus if self._in_reward else r
             out = r + self._fw * fut + bonus
-            if self._floor is not None:
-                out = np.maximum(out, self._floor)
+            if self._no_refusal is not None:
+                from ..algorithms.new_policies import no_refusal_weights
+                out = no_refusal_weights(out, self._no_refusal)
             return out, r_out, occ, gj, b, prof_next
 
         def idle_update(self, t, profile, drivers, nodes, profile_next=None):
@@ -106,9 +108,9 @@ def rider_aware(agent, terms=None, in_reward: bool = False,
     out._fw = float(future_weight)
     out._idle_cost = float(idle_cost)
     out._idle_updates = bool(idle_updates)
-    out._floor = None if floor is None else float(floor)
-    if out._floor is not None and out._floor <= 0:
-        raise ValueError("floor must be > 0")
+    out._no_refusal = None if no_refusal is None else float(no_refusal)
+    if out._no_refusal is not None and out._no_refusal <= 0:
+        raise ValueError("no_refusal: the typical trip value, > 0")
     return out
 
 
@@ -152,6 +154,35 @@ class ZonePrices:
 # --------------------------------------------------------------------------
 # repositioning movers (lab only)
 # --------------------------------------------------------------------------
+class DemandMover:
+    """Research baseline (lab E5/E6 only, not in the app): go to the feasible zone
+    with the most forecast demand nearby, if it has clearly (``margin``) more than
+    where the driver is."""
+    mode = "demand"
+
+    def __init__(self, margin: float = 1.2):
+        self.margin = float(margin)
+
+    def choose(self, obs, rng):
+        moves = np.flatnonzero(obs.mask)
+        moves = moves[moves > 0]
+        best = 0
+        if len(moves):
+            j = int(moves[np.argmax(obs.demand[moves])])
+            if obs.demand[j] >= self.margin * obs.demand[0] and obs.demand[j] > 0:
+                best = j
+        return best, {"reason": "heuristic"}
+
+
+class RandomMover:
+    """Research baseline (lab E5 only, not in the app): any feasible action,
+    uniformly (stay included)."""
+    mode = "random"
+
+    def choose(self, obs, rng):
+        return int(rng.choice(np.flatnonzero(obs.mask))), {"reason": "random"}
+
+
 def _agent_of(policy):
     return getattr(policy, "agent", policy)
 

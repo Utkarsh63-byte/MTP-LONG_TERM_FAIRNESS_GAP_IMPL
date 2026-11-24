@@ -27,6 +27,7 @@
    "pickup_km",
    "pickup_min",
    "rate",
+   "rider",
    "score",
    "value"
   ],

@@ -81,7 +81,7 @@ def test_refusals_are_counted_and_a_score_floor_removes_them(rt):
     assert row["lost_refused_pct"] == pytest.approx(row["refused_pct"])
     assert row["lost_refused_pct"] <= row["lost_declined_pct"] + 1e-9
 
-    floor = LP.rider_aware(_pol(rt), None, future_weight=1.0, floor=1e-6)
+    floor = LP.rider_aware(_pol(rt), None, future_weight=1.0, no_refusal=5.0)
     res2 = E.run_lab(rt.scenario, floor, rt.dispatch_utility, patience=2)
     assert not res2.meta["lab"]["refused"].any()
     row2 = M.row(res2, rt.scenario, rt.cfg)
@@ -115,7 +115,7 @@ def test_rider_value_learns_on_the_simulator_and_never_refuses(rt):
     from fairfare.lab import riders as RV
     sc = rt.scenario
     rv = RV.RiderValue(n_profiles=48, n_zones=sc.n_nodes, patience=2, lam=5.0, learn=True)
-    pol = LP.rider_aware(_pol(rt), rv, future_weight=0.0, floor=1e-6)
+    pol = LP.rider_aware(_pol(rt), rv, future_weight=0.0, no_refusal=5.0)
     for _ in range(3):
         E.run_lab(sc, pol, rt.dispatch_utility, patience=2, hooks=[rv])
     assert rv.N.sum() > 0
@@ -129,7 +129,7 @@ def test_rider_value_learns_on_the_simulator_and_never_refuses(rt):
 
 def test_reach_growth_of_one_changes_nothing_and_growth_bounds_the_pickups(rt):
     def pol():
-        return LP.rider_aware(_pol(rt), None, future_weight=0.0, floor=1e-6)
+        return LP.rider_aware(_pol(rt), None, future_weight=0.0, no_refusal=5.0)
     a = E.run_lab(rt.scenario, pol(), rt.dispatch_utility, patience=2)
     b = E.run_lab(rt.scenario, pol(), rt.dispatch_utility, patience=2, reach_growth=(1, 1, 1))
     for k in ARRAYS:
@@ -160,3 +160,44 @@ def test_fleet_subset_keeps_the_group_mix(rt):
     assert sub.drivers.n == 8
     assert abs((sub.drivers.group == 0).mean() - (g == 0).mean()) < 0.2
     assert np.array_equal(E.fleet_keep(g, 8, seed=1), keep)
+
+
+# --------------------------------------------------------------------------
+# research baselines kept in the lab only (gone from the app's repositioning)
+# --------------------------------------------------------------------------
+def _obs(**kw):
+    from fairfare.reposition import core as C
+    base = dict(state=0, mask=np.array([True, True, True]), dests=np.array([0, 1, 2]),
+                km=np.array([0.0, 1.0, 2.0]), minutes=np.array([0.0, 4.0, 8.0]),
+                cost=np.array([0.0, 2.0, 4.0]), demand=np.array([5.0, 6.0, 9.0]),
+                opp=np.array([0.1, 0.2, 0.4]), p_match=0.1, gap=4.0, zone=0,
+                buckets=(0, 0, 2, 1, 1, 2))
+    base.update(kw)
+    return C.Observation(**base)
+
+
+def test_lab_highest_demand_mover_moves_only_for_clearly_more_demand():
+    pol = LP.DemandMover(margin=1.2)
+    assert pol.choose(_obs(), None)[0] == 2
+    assert pol.choose(_obs(demand=np.array([8.0, 6.0, 9.0])), None)[0] == 0   # 9 < 1.2 x 8
+    assert pol.choose(_obs(demand=np.array([5.5, 6.0, 9.0]),
+                           mask=np.array([True, True, False])), None)[0] == 0  # 6 < 1.2 x 5.5
+    assert pol.choose(_obs(mask=np.array([True, True, False])), None)[0] == 1  # 6 >= 1.2 x 5
+    assert pol.choose(_obs(demand=np.array([1.0, 9.0, 9.0])), None)[0] == 1    # tie: nearer
+
+
+def test_lab_random_mover_picks_uniformly_among_feasible_actions():
+    pol = LP.RandomMover()
+    m = np.array([True, False, True])
+    picks = [pol.choose(_obs(mask=m), np.random.default_rng([5, i]))[0] for i in range(300)]
+    assert set(picks) == {0, 2} and min(picks.count(0), picks.count(2)) > 100
+
+
+def test_lab_heuristic_movers_run_in_the_lab_simulator(rt):
+    from fairfare.reposition import core as RC
+    cfg = RC.config_for_city(rt.meta, rt.cfg.utility.max_pickup_km)
+    world = RC.RepositionWorld.from_scenario(rt.scenario, rt.dispatch_utility.tt, cfg)
+    for mover in (LP.DemandMover(), LP.RandomMover()):
+        res = E.run_lab(rt.scenario, _pol(rt), rt.dispatch_utility, world=world, mover=mover,
+                        seed=3)
+        assert res.meta["lab"]["moves"] > 0, mover.mode

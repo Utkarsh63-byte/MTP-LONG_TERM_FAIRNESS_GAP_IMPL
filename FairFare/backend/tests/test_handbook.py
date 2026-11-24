@@ -28,7 +28,7 @@ from fairfare.algorithms.learn import build_learn
 CITIES = ["nyc", "chicago", "bengaluru"]
 RESULT_KEYS = ["rate_ratio", "rate_between", "total_value", "service_rate"]
 SECTIONS = ["How to use this handbook", "Contents", "The problem", "Building blocks",
-            "The nine rules", "Results across the three cities",
+            "The ten rules", "Results across the three cities",
             "Limitations and threats to validity", "Question drill", "Glossary"]
 
 
@@ -168,10 +168,24 @@ def test_content_sections_follow_the_spec(doc):
 
 def test_content_contains_every_rule_name(doc):
     names = [a["name"] for a in R.list_algorithms()]
-    assert len(names) == 9
+    assert len(names) == 10
     text = doc.text()
     for nm in names:
         assert nm in text, nm
+
+
+def test_content_explains_gap_3_with_the_results_numbers(doc):
+    from fairfare.handbook.content import fmt_metric
+
+    text = doc.text()
+    assert "Gap 3, riders count too." in text and "three gaps" in text
+    for city in CITIES:
+        r = _csv_rows(city)
+        cur = _meta(city)["currency"]
+        for algo in ("ours", "ours_riders"):
+            assert fmt_metric("service_rate", float(r[algo]["service_rate"]), cur) in text
+    qs = [q for q, _ in doc.meta["questions"]]
+    assert "What is Gap 3?" in qs
 
 
 def test_content_never_mentions_the_dropped_rules(doc):
@@ -221,7 +235,7 @@ def test_content_choices_equal_build_learn(doc, learn):
     from fairfare.handbook.content import choice_sentence
 
     text = doc.text()
-    assert len(learn["algorithms"]) == 9
+    assert len(learn["algorithms"]) == 10
     for a in learn["algorithms"]:
         assert doc.meta["choices"][a["id"]] == a["choice_name"], a["id"]
         assert choice_sentence(a["name"], a["choice_name"]) in text, a["id"]

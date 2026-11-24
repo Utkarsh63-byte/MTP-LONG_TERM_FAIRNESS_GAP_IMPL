@@ -43,6 +43,9 @@ LOG = logging.getLogger("fairfare.api")
 # (1 trip in 54 h), and in synthetic Bengaluru evening jams keep part-timers behind
 # until late in the week (0.71 at the demo hour), so both are better second acts.
 DEFAULT_PREFERENCE = ("nyc", "chicago", "bengaluru")
+# the rule a new session runs: the first whose files the city has (research lab: FairFare +
+# riders serves the most riders, earns more and never refuses one; docs/RESEARCH_LAB.md)
+DEFAULT_RULES = ("ours_riders", "ours")
 CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge", "reposition")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 NO_CITY = ("No city bundle is built yet; build one with "
@@ -240,7 +243,13 @@ class AppState:
         return all((mdir / f"{m}.npz").exists() for m in registry.MODEL_ALGOS)
 
     def default_algorithm(self, cid: str) -> str:
-        return "ours" if (self.cities[cid]["models_dir"] / "ours.npz").exists() else "greedy"
+        """FairFare + riders where the city has its rider term, else FairFare, else
+        the paper's greedy rule (needs nothing trained)."""
+        mdir = self.cities[cid]["models_dir"]
+        for algo in DEFAULT_RULES:
+            if all((mdir / f).exists() for f in registry.get_spec(algo).required_files()):
+                return algo
+        return "greedy"
 
     def _pick_default(self, explicit) -> str | None:
         if explicit is not None and str(explicit) in self.cities:
@@ -612,8 +621,13 @@ def create_app(cities=None, results_dir=None, start_engine: bool = True,
 
     def _model_missing(e: FileNotFoundError, algo: str, cid: str | None) -> HTTPException:
         where = f" for {cid}" if cid else ""
+        city = cid or "<city>"
+        if "rider term" in str(e):
+            return HTTPException(409, f"The '{algo}' rule needs its rider term{where}; "
+                                      f"compute it with `python -m fairfare.training {city} "
+                                      f"--rider-term` (after training the city).")
         return HTTPException(409, f"The '{algo}' rule needs a trained model{where}; train "
-                                  f"it with `python -m fairfare.training {cid or '<city>'}`.")
+                                  f"it with `python -m fairfare.training {city}`.")
 
     # -- basics ---------------------------------------------------------
     @app.get("/api/health")

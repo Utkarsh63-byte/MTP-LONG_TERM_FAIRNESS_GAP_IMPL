@@ -50,7 +50,8 @@ def constants(S) -> dict:
             "lam": f.lambda_fair, "lam_w": f.lambda_within, "lam_b": f.lambda_between,
             "lam_nu": f.lambda_util, "gamma": r.gamma, "alpha": r.alpha,
             "eps0": r.epsilon_start, "eps1": r.epsilon_end, "eps_n": r.epsilon_decay_episodes,
-            "episodes": r.episodes}
+            "episodes": r.episodes, "beta": NP.RIDER_BETA, "kappa": NP.RIDER_KAPPA,
+            "floor": NP.RIDER_FLOOR}
 
 
 def _momaql(K: dict, rate: bool, forecast: bool) -> list[str]:
@@ -137,6 +138,19 @@ def pseudo_code(algo: str, K: dict) -> list[str]:
             "X = Hungarian matching on S over the feasible pairs (pairs with S <= 0 dropped)",
             "for each pair of X: update the pay-per-hour and busy-share trackers",
             "uses FairFare's trained table (ours.npz); no training of its own"],
+        "ours_riders": [
+            "U = mean positive trip value of FairFare's trips on the training week",
+            "for each waiting rider i:  w_i = time waited / 2 minutes   (0 in the research",
+            "                            replay, where a request lives one slot)",
+            "S[i, j] = u_ij - pay - access + U * beta * (1 + kappa * w_i)   for every feasible",
+            f"          pair, once per batch (no learned future value);  beta = {G['beta']}, "
+            f"kappa = {G['kappa']}",
+            f"W[i, j] = S[i, j] if S[i, j] > floor, else floor / (1 + |S[i, j]| / U);  "
+            f"floor = {G['floor']} * U",
+            "X = Hungarian matching on W over the feasible pairs (every one kept: no rider",
+            "    and free driver who can reach each other are both left unmatched)",
+            "for each pair of X: update the pay-per-hour and busy-share trackers",
+            "no table to train; U is the one number it needs (rider_term.json)"],
     }
     return P[algo]
 
@@ -164,6 +178,8 @@ COLS = {
     "earned_so_far": ("Earned o", "money"), "rate_so_far": ("Pay per hour", "rate"),
     "kappa": ("kappa", "rate2"), "gain_without_hours": ("Gain without h", "dec3"),
     "idle_hours": ("Idle hours", "hours"), "trip_value": ("Value u", "money"),
+    "rider": ("Rider term", "money"), "waited": ("Waited", "text"),
+    "share_of_wait": ("Share of the 2 min", "share"),
 }
 SCORE_EXTRAS = ("rate", "earned_so_far", "hours_so_far", "rate_so_far", "gain_without_hours")
 
@@ -192,14 +208,17 @@ def step_table(algo: str, rows: list[dict]) -> dict | None:
     present = set().union(*[set(r) for r in rows])
     if "score" in present:                       # registry.explain rows
         cols = ["name", "group_name"] + (["pickup_km"] if algo == "nearest" else []) + ["u"]
-        if algo in ("ours", "ours_hungarian"):
+        if algo in ("ours", "ours_hungarian", "ours_riders"):
             cols += ["pay_within", "pay_between"]
-        for k in ("pay_penalty", "access_penalty", "future"):
+        for k in ("pay_penalty", "access_penalty", "future", "rider"):
             if any(abs(float(r.get(k, 0.0))) > 1e-12 for r in rows):
                 cols.append(k)
         cols += [k for k in SCORE_EXTRAS if k in present]
         cols.append("score")
         get = {"u": lambda r: r.get("trip_value")}
+    elif "name" not in present:                   # a small computed table, not drivers
+        cols = list(rows[0])
+        get = {}
     else:                                         # candidate rows
         # learn.py's value step puts the ride part in trip_value (next to the empty-drive
         # cost); elsewhere trip_value is the pair's value u
@@ -211,14 +230,16 @@ def step_table(algo: str, rows: list[dict]) -> dict | None:
     labels = {k: COLS[k][0] for k in cols}
     if algo == "nearest":
         kinds["score"], labels["score"] = "num1", "Score (minus km)"
+    drivers = "name" in present                   # a "Picked" column only for driver rows
     out = []
     for r in rows:
         out.append([_fmt(kinds[k], get[k](r) if k in get else r.get(k)) for k in cols]
-                   + ["yes" if r.get("chosen") else ""])
-    header = [labels[k] for k in cols] + ["Picked"]
+                   + (["yes" if r.get("chosen") else ""] if drivers else []))
+    header = [labels[k] for k in cols] + (["Picked"] if drivers else [])
     widths = [1.25 if k == "name" else 1.15 if k in ("group_name", "place") else 1.0
-              for k in cols] + [0.75]
-    align = "".join("l" if kinds[k] in ("text", "bool") else "r" for k in cols) + "l"
+              for k in cols] + ([0.75] if drivers else [])
+    align = ("".join("l" if kinds[k] in ("text", "bool") else "r" for k in cols)
+             + ("l" if drivers else ""))
     return {"header": header, "rows": out, "widths": widths, "align": align,
             "highlight": [i for i, r in enumerate(rows) if r.get("chosen")]}
 

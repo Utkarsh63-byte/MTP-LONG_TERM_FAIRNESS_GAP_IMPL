@@ -61,10 +61,9 @@ from pathlib import Path
 
 import numpy as np
 
-MODES = ("off", "rl", "demand", "random")     # every policy (offline comparison)
-LIVE_MODES = ("off", "rl")                    # what the live app offers
-MODE_NAMES = {"off": "Off", "rl": "RL (learned)", "demand": "Highest demand",
-              "random": "Random"}
+MODES = ("off", "rl")                         # every mode, live and offline
+LIVE_MODES = MODES                            # what the live app offers
+MODE_NAMES = {"off": "Off", "rl": "RL (learned)"}
 EPS = 1e-9
 
 
@@ -100,8 +99,6 @@ class RepositionConfig:
     seed: int = 20260812
     # inference
     min_visits: int = 5
-    # baseline
-    demand_margin: float = 1.2          # highest-demand heuristic moves for 20 % more demand
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -497,36 +494,6 @@ class RLPolicy:
         return self.table.greedy(obs.state, obs.mask, self.cfg.min_visits)
 
 
-class DemandPolicy:
-    """Baseline: go to the feasible zone with the most forecast demand nearby,
-    if it has clearly (``demand_margin``) more than where the driver is."""
-    mode = "demand"
-
-    def __init__(self, cfg: RepositionConfig):
-        self.cfg = cfg
-
-    def choose(self, obs: Observation, rng) -> tuple[int, dict]:
-        moves = np.flatnonzero(obs.mask)
-        moves = moves[moves > 0]
-        best = 0
-        if len(moves):
-            j = int(moves[np.argmax(obs.demand[moves])])
-            if obs.demand[j] >= self.cfg.demand_margin * obs.demand[0] and obs.demand[j] > 0:
-                best = j
-        return best, {"reason": "heuristic"}
-
-
-class RandomPolicy:
-    """Baseline: any feasible action, uniformly (stay included)."""
-    mode = "random"
-
-    def __init__(self, cfg: RepositionConfig):
-        self.cfg = cfg
-
-    def choose(self, obs: Observation, rng) -> tuple[int, dict]:
-        return int(rng.choice(np.flatnonzero(obs.mask))), {"reason": "random"}
-
-
 def make_policy(mode: str, cfg: RepositionConfig, table: QTable | None = None,
                 epsilon: float = 0.0):
     if mode == "off":
@@ -535,10 +502,6 @@ def make_policy(mode: str, cfg: RepositionConfig, table: QTable | None = None,
         if table is None:
             raise ValueError("RL repositioning needs a trained table")
         return RLPolicy(cfg, table, epsilon)
-    if mode == "demand":
-        return DemandPolicy(cfg)
-    if mode == "random":
-        return RandomPolicy(cfg)
     raise ValueError(f"unknown repositioning mode '{mode}'; use one of {', '.join(MODES)}")
 
 

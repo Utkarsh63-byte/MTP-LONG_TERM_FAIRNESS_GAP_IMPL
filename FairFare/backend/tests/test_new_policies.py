@@ -332,6 +332,164 @@ def test_ours_hungarian_scores_at_least_as_much_as_sequential_momaql(world):
     assert strictly_better > 0
 
 
+# --------------------------------------------------------------------------
+# ours_riders: FairFare + riders (research lab rule B with the no-refusal floor)
+# --------------------------------------------------------------------------
+RIDER_U = 7.5
+
+
+def _write_rider_term(path, U=RIDER_U):
+    import json
+    (path / NP.RIDER_FILE).write_text(json.dumps({"U": U, "beta": NP.RIDER_BETA,
+                                                  "kappa": NP.RIDER_KAPPA}))
+
+
+def _riders(world, tmp_path, state=None, U=RIDER_U):
+    _write_rider_term(tmp_path, U)
+    pol = R.make_policy("ours_riders", world.cfg, world.scenario, models_dir=tmp_path)
+    pol.reset(world.scenario)
+    if state is not None:
+        R.resync(pol, state)
+    return pol
+
+
+def _fleet_state(world):
+    from ltf.methods.greedy import make_efficiency_only
+    from ltf.sim.env import Environment
+
+    res = Environment(world.scenario).run(make_efficiency_only(world.cfg))
+    return R.FleetState.from_result(res, world.scenario.drivers)
+
+
+def test_ours_riders_is_a_thesis_rule_that_needs_only_the_rider_term(world, tmp_path):
+    spec = {a["id"]: a for a in R.list_algorithms(tmp_path)}["ours_riders"]
+    assert spec["family"] == "yours" and spec["gaps"] == ["1a", "1b", "2", "3"]
+    assert spec["model"] is None and spec["available"] and not spec["trained"]
+    assert "no rider refused" in spec["fair_means"] and "optimal" in spec["matching"]
+    _write_rider_term(tmp_path)
+    assert {a["id"]: a for a in R.list_algorithms(tmp_path)}["ours_riders"]["trained"]
+    ids = [a["id"] for a in R.list_algorithms()]
+    assert ids.index("ours_riders") == ids.index("ours") + 1
+
+
+def test_ours_riders_requires_the_rider_term_unless_allowed(world, tmp_path):
+    from ltf.methods.momaql import MOMAQL
+
+    with pytest.raises(FileNotFoundError, match="rider term"):
+        R.make_policy("ours_riders", world.cfg, world.scenario, models_dir=tmp_path)
+    pol = R.make_policy("ours_riders", world.cfg, world.scenario, models_dir=tmp_path,
+                        allow_untrained=True)
+    assert isinstance(pol, MOMAQL) and pol.U is None
+    pol = _riders(world, tmp_path)
+    assert pol.U == RIDER_U and pol.beta == NP.RIDER_BETA and pol.kappa == NP.RIDER_KAPPA
+    ref = R.new_momaql("ours", world.cfg, world.scenario.n_nodes)
+    assert (pol.target, pol.lam_util, pol.lam_between, pol.lam_within) == (
+        ref.target, ref.lam_util, ref.lam_between, ref.lam_within)
+
+
+def test_the_rider_term_starts_at_half_a_trip_and_grows_to_a_whole_one(world, tmp_path):
+    pol = _riders(world, tmp_path)
+    ctx = make_ctx(np.ones((3, 2)), n=world.scenario.drivers.n)
+    assert np.allclose(pol.rider_bonus(ctx), 0.5 * RIDER_U)          # research replay: wait 0
+    ctx.req_wait_frac = np.array([0.0, 0.5, 1.0])                     # live engine
+    assert np.allclose(pol.rider_bonus(ctx), RIDER_U * np.array([0.5, 0.75, 1.0]))
+    ctx2 = make_ctx(np.ones((2, 2)), n=world.scenario.drivers.n)
+    ctx2.req_age, ctx2.patience = np.array([0, 3]), 3                 # research lab
+    assert np.allclose(pol.rider_bonus(ctx2), RIDER_U * np.array([0.5, 1.0]))
+
+
+def test_ours_riders_explanations_add_up_to_its_own_score(world, tmp_path):
+    from ltf.sim.env import Environment
+
+    _write_rider_term(tmp_path)
+    pol = R.make_policy("ours_riders", world.cfg, world.scenario, models_dir=tmp_path)
+    spy = Spy(pol, keep_ctx=True)
+    res = Environment(world.scenario).run(spy, method="ours_riders")
+    assert spy.batches > 0 and res.n_assigned > 0
+    ctx = spy.ctx
+    pol.reset(world.scenario)
+    R.resync(pol, _fleet_state(world))
+    ctx.req_wait_frac = np.linspace(0.0, 1.0, ctx.m)
+    for row in range(ctx.m):
+        rows = R.explain(pol, ctx, row)
+        assert len(rows) == int(ctx.feasible[row].sum())
+        ci = np.array([r["driver_col"] for r in rows])
+        own = pol._score(ctx, np.full(len(ci), row), ci)[0]
+        bonus = pol.rider_bonus(ctx)[row]
+        for r, s in zip(rows, own):
+            assert set(PARTS) | {"rider"} <= set(r)
+            assert r["future"] == 0.0 and r["rider"] == pytest.approx(bonus)
+            assert r["score"] == pytest.approx(s, abs=1e-9)
+            assert r["score"] == pytest.approx(r["value"] - r["pay_penalty"]
+                                               - r["access_penalty"] + r["rider"], abs=1e-9)
+        scores = [r["score"] for r in rows]
+        assert scores == sorted(scores, reverse=True)
+
+
+def test_ours_riders_never_leaves_a_rider_and_a_free_driver_in_reach_unmatched(world, tmp_path):
+    state = _fleet_state(world)
+    rng = np.random.default_rng(11)
+    refused_by_hungarian = 0
+    for _ in range(60):
+        m, k = int(rng.integers(1, 6)), int(rng.integers(1, 7))
+        ctx = _batch_on_tiny_fleet(world, rng, m, k)
+        ctx.utility = ctx.utility - 9.0                    # many pairs now score below zero
+        pol = _riders(world, tmp_path, state)
+        pairs = pol.assign(ctx)
+        check_pairs(ctx, pairs)
+        used_r = np.zeros(m, bool)
+        used_c = np.zeros(k, bool)
+        used_r[pairs[:, 0]] = True
+        used_c[pairs[:, 1]] = True
+        assert not (ctx.feasible[~used_r][:, ~used_c]).any(), "a refusal"
+        hu = R.make_policy("ours_hungarian", world.cfg, world.scenario, allow_untrained=True)
+        hu.reset(world.scenario)
+        R.resync(hu, state)
+        hp = hu.assign(ctx)
+        refused_by_hungarian += len(pairs) > len(hp)
+    assert refused_by_hungarian > 0            # the old optimal rule does refuse here
+
+
+def test_when_every_score_is_below_zero_the_least_bad_pair_goes_ahead(world, tmp_path):
+    pol = _riders(world, tmp_path)
+    ctx = make_ctx([[-40.0, -6.0, -90.0]], n=world.scenario.drivers.n)
+    ri, ci = np.zeros(3, np.int64), np.arange(3)
+    assert (pol._score(ctx, ri, ci)[0] < 0).all()
+    pairs = pol.assign(ctx)
+    assert pairs.tolist() == [[0, 1]]
+    w = NP.no_refusal_weights(np.array([5.0, 1e-9, 0.0, -2.0, -40.0]), RIDER_U)
+    assert w[0] == 5.0 and (w[1:] > 0).all() and (np.diff(w) <= 0).all()
+    assert w[1:].max() <= NP.RIDER_FLOOR * RIDER_U
+
+
+def test_a_contested_driver_goes_to_the_rider_who_has_waited_longer(world, tmp_path):
+    pol = _riders(world, tmp_path)
+    ctx = make_ctx([[6.0], [6.0]], n=world.scenario.drivers.n)
+    ctx.req_wait_frac = np.array([0.1, 0.9])
+    assert pol.assign(ctx).tolist() == [[1, 0]]
+    pol = _riders(world, tmp_path)
+    ctx.req_wait_frac = np.array([0.9, 0.1])
+    assert pol.assign(ctx).tolist() == [[0, 0]]
+
+
+def test_ours_riders_is_the_research_lab_rule_b_with_the_floor(world, tmp_path):
+    """Same assignments as the lab's B + no-refusal floor, with waiting requests."""
+    from fairfare.lab import env as E
+    from fairfare.lab import policies as LP
+
+    _write_rider_term(tmp_path)
+    app = R.make_policy("ours_riders", world.cfg, world.scenario, models_dir=tmp_path)
+    lab = LP.rider_aware(NP.make_ours_hungarian(world.cfg, world.scenario.n_nodes),
+                         LP.RiderTerms(RIDER_U, beta=NP.RIDER_BETA, kappa=NP.RIDER_KAPPA),
+                         future_weight=0.0, no_refusal=RIDER_U)
+    a = E.run_lab(world.scenario, app, None, patience=2)
+    b = E.run_lab(world.scenario, lab, None, patience=2)
+    assert a.n_assigned > 0
+    for key in ("assign_req", "assign_drv", "assign_slot", "assign_utility", "cum_utility"):
+        assert np.array_equal(getattr(a, key), getattr(b, key)), key
+    assert not a.meta["lab"]["refused"].any()
+
+
 def test_the_dropped_rules_are_gone_from_the_module():
     for name in ("HungarianPolicy", "MaxMinRatePolicy", "VALUE_BUDGET", "OUT_OF_BUDGET",
                  "MIN_HOURS_RATE", "NashHoursPolicy", "KAPPA_SHARE", "MIN_HOURS_NASH"):

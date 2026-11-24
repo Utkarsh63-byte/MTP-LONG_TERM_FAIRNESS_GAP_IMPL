@@ -1,5 +1,8 @@
 # Spec: new allocation rules + Learn content (agent: algorithms)
 
+> Updated in user test 4: `ours_riders` (FairFare + riders) is added, the app's ten
+> rules are listed in docs/CONTRACTS.md section 4 (`nash_hours` below was removed
+> after user test 3).
 > Updated in user test 3: the app keeps ten rules. `hungarian` ("Batch optimal
 > matching") and `maxmin_rate` ("Max-min value per hour") were removed everywhere;
 > the optimal-matching helper they shared stays (`new_policies._optimal_matching`,
@@ -56,6 +59,29 @@ ever propose feasible pairs, at most one per request and per driver.
   (`sum log(o/H) = sum log o - const`), so the hours weights are what make it
   hours-aware.
 
+* `ours_riders` (user test 4, Gap 3; the app's default rule): FairFare + riders,
+  the research lab's rule B with the no-refusal floor (docs/RESEARCH_LAB.md).
+  A MOMAQL subclass built from `registry.new_momaql("ours", ...)` so `resync` keeps
+  working, with its own `_score`, `assign` and `explain_candidates`:
+  `score = u - pay penalty - access penalty + U * beta * (1 + kappa * w)` (FairFare's
+  `_penalty`, **no learned future value**, `beta = RIDER_BETA = 0.5`, `kappa =
+  RIDER_KAPPA = 1`, `w = wait_fraction(ctx)`: `ctx.req_wait_frac` from the live
+  engine, `req_age / patience` from the lab, else 0); one Hungarian matching on
+  `no_refusal_weights(score, U)` (a score above `RIDER_FLOOR * U` is its own
+  weight, a lower one a weight in (0, floor], larger for a less negative score), then
+  the trackers move as in `MOMAQL.assign`. U comes from `rider_term.json`
+  (`rider_reference`: mean positive trip value of `ours` on the training week in the
+  dispatcher's view); without it the factory raises FileNotFoundError unless
+  `allow_untrained=True` (then U is the first batch's mean positive value).
+  `explain_candidates` returns the registry keys plus `rider`, with `future = 0` and
+  `score = value - pay_penalty - access_penalty + rider`. Tests: registered as a
+  `yours` rule after `ours` with gaps 1a, 1b, 2, 3 and `trained` only with the file;
+  rider term = U/2 at w = 0, U at w = 1; explanations equal its own score; on random
+  batches with negative values no feasible (rider, driver) pair is left with both
+  unmatched (while `ours_hungarian` does leave some); the least negative pair goes
+  when every score is below zero; a contested driver goes to the rider who waited
+  longer; identical assignments to the lab's B + floor; offline replay equal to the
+  lab's `B no-refusal P0` seed 0 in all three cities.
 `sync(state)` may be a no-op for rules that read `ctx` directly.
 
 Tests (`tests/test_new_policies.py`): each rule registered and `available` in

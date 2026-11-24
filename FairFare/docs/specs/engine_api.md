@@ -117,7 +117,7 @@ Interface and rules: CONTRACTS 6.2 (read it twice). Additional detail:
 
 Tests (`tests/test_live.py`, tiny city): warm start state equals the replay up
 to `start_t`; arrivals queue and dispatch only on 30 s boundaries; a request expires
-after 900 s with no driver; a rider ride goes searching -> arriving -> on_trip ->
+after 900 s with no driver (120 s since user test 4, CONTRACTS 6.2 rule 1); a rider ride goes searching -> arriving -> on_trip ->
 completed with consistent times and its fare follows the tariff; cancel works; a
 driver is never on two trips; `earned` increases at drop-off and `cum_utility` at
 assignment; manual persona: offer appears, accept starts the trip, decline returns

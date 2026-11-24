@@ -264,18 +264,22 @@ FleetState(cum_utility, busy_slots, online_slots_total, online_hours_total, grou
 resync(policy, state)   # calls policy.sync(state) if defined, else rebuilds research trackers
 explain(policy, ctx, row) -> list[dict]   # feasible drivers for request `row`, best first:
     # {driver_col, driver_id, value, pay_penalty, pay_within, pay_between,
-    #  access_penalty, future, score, occupancy_slots, group}
-    # score = value - pay_penalty - access_penalty + future, and equals the policy's own score
+    #  access_penalty, future, score, occupancy_slots, group}  (+ rider for ours_riders)
+    # score = value - pay_penalty - access_penalty + future (+ rider), and equals the
+    # policy's own score
 ```
 
 `registry` imports `fairfare.algorithms.new_policies` at the end if that module
 exists, so new rules register themselves.
 
-The app has exactly these nine rules (user test 3 dropped "Batch optimal matching" and
-"Max-min value per hour", and "Hours-weighted Nash welfare" was dropped after it; the
-optimal-matching helper `new_policies._optimal_matching` stays, used by `ours_hungarian`):
+The app has exactly these ten rules (user test 3 dropped "Batch optimal matching" and
+"Max-min value per hour", and "Hours-weighted Nash welfare" was dropped after it; user
+test 4 added `ours_riders`; the optimal-matching helper `new_policies._optimal_matching`
+is used by `ours_hungarian` and `ours_riders`). `AlgoSpec.required_files()` lists what a
+rule needs in the models folder (its `model` table and `needs`); `list_algorithms(models_dir)`
+says `trained` when all of them exist:
 
-| id | name | family | model |
+| id | name | family | model / needs |
 |---|---|---|---|
 | `nearest` | Nearest driver | apps | |
 | `greedy_eff` | Greedy, value only | apps | |
@@ -285,7 +289,18 @@ optimal-matching helper `new_policies._optimal_matching` stays, used by `ours_hu
 | `brp` | Balance Ride-Pooling (Raman et al. 2021) | paper | brp |
 | `kang` | Old rule: Kang et al. 2024 (equal weekly totals) | paper | kang |
 | `ours` | FairFare (hours-aware fairness) | yours | ours |
+| `ours_riders` | FairFare + riders (no refusals) | yours | needs `rider_term.json` |
 | `ours_hungarian` | FairFare + optimal matching | new | ours |
+
+`ours_riders` (Gap 3; docs/RESEARCH_LAB.md, the lab's rule B with the no-refusal floor; the
+app's default rule): score = u - pay penalty - access penalty + U x beta x (1 + kappa x w),
+the penalties being FairFare's own (`ours` trackers), **no learned future value**, beta =
+0.5, kappa = 1, w = `new_policies.wait_fraction(ctx)` (live: `ctx.req_wait_frac` = seconds
+waited / patience; lab: `req_age / patience`; research replay: 0). One optimal matching per
+batch on `no_refusal_weights(score, U)`: a score above `1e-6 x U` is its own weight, a lower
+one gets a weight in (0, 1e-6 x U], larger for a less negative score, so a rider and a free
+driver of a feasible pair are never both left unmatched. `explain` rows carry `rider` and
+`future = 0`. Its offline replay equals the lab's B + floor array for array.
 
 ---
 
@@ -297,6 +312,11 @@ fairness, trained_on, sample_rate, utility_history, seconds, created`) and
 `omegas.json` (`omega_total, omega_rate, omega_util, sample_rate, unit,
 calibrated_on, created`). Built by `fairfare.training.train_city(city_id, episodes=60)`
 or `python -m fairfare.training <city>`. `ours_hungarian` reuses `ours.npz`.
+`rider_term.json` (`U, beta, kappa, floor, trips, definition, city, unit, sample_rate,
+created`): FairFare + riders' trip value U = the mean positive value of the trips `ours`
+makes on the training week in the dispatcher's view (`new_policies.rider_reference`),
+written by `train_city` after `ours`, or alone from saved models with
+`python -m fairfare.training <city> --rider-term`.
 In tests use `allow_untrained=True` (zero value table) or train the tiny city with
 `train_city(bundle_path=tiny_bundle_path, models_dir=tmp, episodes=2)` (a few seconds).
 
@@ -362,8 +382,9 @@ Rules:
    0-59 s offset. Pickup and drop-off points are deterministic random points
    inside the zone polygons. `surge` adds or drops background requests in
    proportion. Rider-tab rides snap to the zone containing the point (nearest
-   zone centroid if outside every zone). A request waits up to `patience_s = 900`
-   then expires.
+   zone centroid if outside every zone). A request waits up to `patience_s = 120`
+   (2 minutes, user test 4) for a driver, then expires; an offered ride waits for the
+   Driver tab and expires only if the offer comes back after that.
 2. **Dispatch** every `dispatch_interval_s = 30` simulated seconds: waiting rides
    x available drivers (online, idle, no open offer). The policy gets a
    research `SlotContext` built from `runtime.dispatch_utility` at the current
@@ -412,11 +433,12 @@ Rules:
     `Metrics.rate_*`, `Offer.dispatch_value`). Never show value as pay.
 12. **Service guarantee** (always on, the same for every rule; an app service layer,
     not part of the thesis): if the rule takes no action, a rider-tab ride goes to the
-    rule's best-ranked free driver in reach at once, and a background ride after
-    `guarantee_after_s = 120` s of waiting (a trip whose value is positive is
-    preferred); the explanation says so, and the counterfactual follows the same rule.
-    A rider-tab ride nobody can reach gets a pickup radius that grows 50% a minute, up
-    to 2x `max_pickup_km`.
+    rule's best-ranked free driver in reach at once, and a background ride at its last
+    dispatch round before it expires (`_last_round`: the next round comes after
+    `expires_at`) (a trip whose value is positive is preferred); the explanation says so,
+    and the counterfactual follows the same rule. `ours_riders` never needs it. The
+    pickup reach is the city's `max_pickup_km` for every ride and never grows (user test
+    4: no 20-minute pickups).
 13. (removed in user test 3: the demo-focus drivers, `Session.focus_ids` and
     `Ride.searching_among`.)
 14. **Service area**: pickups must be inside it (a zone polygon, or within 1.5 km of
@@ -425,8 +447,9 @@ Rules:
 
 15. **Repositioning** (`fairfare.reposition`, docs/REPOSITIONING.md). `LiveEngine(...,
     reposition="off")`, `.set_reposition(mode)` with mode `off | rl` (`rl` needs
-    `models_dir/reposition.npz`; the random and highest-demand baselines exist only in the
-    offline comparison). After each dispatch round, drivers left
+    `models_dir/reposition.npz`, trained with the app's default rule `ours_riders`; the
+    random and highest-demand baselines are gone from the app, user test 4). After each
+    dispatch round, drivers left
     idle (online, no offer, not moving, at most once per 5 simulated minutes, 10
     minutes after arriving) choose stay or one of the 6 nearest zones. Status
     `repositioning` (tick code 5); a moving car stays available to the dispatcher (seen
@@ -539,7 +562,8 @@ Offer    {"id","ride_id","driver_id","decision_id","pickup":LatLon,"dropoff":Lat
           "driver_share",                 // earn = driver_share x fare: the driver's pay, > 0
           "dispatch_value","trip_value","deadhead_cost"}  // the rule's score: trip_value - deadhead_cost
 Quote and Ride also carry "dropoff_outside_km"; Quote "driver_pay","driver_share";
-Candidate also "pay_rate" ("rate" = value per hour).
+Candidate also "pay_rate" ("rate" = value per hour) and "rider" (FairFare + riders' rider
+term, 0 for every other rule; score = value - pay_penalty - access_penalty + future + rider).
 Repositioning (rule 15): Session.reposition = RepositionInfo {"mode","modes":[{"id","name","available"}],
 "trained","model"}; Persona.reposition = {"decision_id","from_name","to_name","to_zone","km",
 "minutes","eta_min","reason"}|null; Metrics.reposition = RepositionStats {"mode","moving","started",

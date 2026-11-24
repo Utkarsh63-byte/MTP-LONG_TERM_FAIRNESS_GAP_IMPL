@@ -39,6 +39,11 @@ class AlgoSpec:
     order: int = 0
     fair_means: str = ""        # what the rule calls fair, in a few words
     matching: str = ""          # how it pairs requests and drivers inside a batch
+    needs: list = field(default_factory=list)   # other files in models_dir it needs
+
+    def required_files(self) -> list[str]:
+        """Files in the city's models folder this rule cannot run without."""
+        return ([f"{self.model}.npz"] if self.model else []) + list(self.needs)
 
 
 _SPECS: dict[str, AlgoSpec] = {}
@@ -52,18 +57,19 @@ def register(algo_id: str, factory, **spec) -> AlgoSpec:
                        family=spec.get("family", "new"), short=spec.get("short", ""),
                        order=spec.get("order", 100 + len(_SPECS)))
     for key in ("name", "family", "short", "gaps", "model", "order", "fair_means",
-                "matching"):
+                "matching", "needs"):
         if key in spec:
-            setattr(cur, key, list(spec[key]) if key == "gaps" else spec[key])
+            setattr(cur, key, list(spec[key]) if key in ("gaps", "needs") else spec[key])
     cur.factory = factory
     _SPECS[algo_id] = cur
     return cur
 
 
-def _declare(algo_id, name, family, short, fair_means, matching, gaps=(), model=None):
+def _declare(algo_id, name, family, short, fair_means, matching, gaps=(), model=None,
+             needs=()):
     _SPECS[algo_id] = AlgoSpec(id=algo_id, name=name, family=family, short=short,
                                gaps=list(gaps), model=model, order=len(_SPECS),
-                               fair_means=fair_means, matching=matching)
+                               fair_means=fair_means, matching=matching, needs=list(needs))
 
 
 TOTALS = "equal weekly totals"
@@ -96,6 +102,12 @@ _declare("ours", "FairFare (hours-aware fairness)", "yours",
          "Fair means equal value per hour (trip worth minus the empty drive), within and "
          "between groups, plus a fair share of work; trip worth knows traffic.",
          PER_HOUR, GREEDY, gaps=("1a", "1b", "2"), model="ours")
+_declare("ours_riders", "FairFare + riders (no refusals)", "yours",
+         "FairFare's fair scores plus a rider term that grows while a rider waits, solved "
+         "as one optimal matching. A rider a free driver can reach is never refused.",
+         PER_HOUR + ", and no rider refused",
+         OPTIMAL + ", never leaving a rider next to a free driver",
+         gaps=("1a", "1b", "2", "3"), needs=("rider_term.json",))
 _declare("ours_hungarian", "FairFare + optimal matching", "new",
          "FairFare's scores, solved as one optimal matching per batch.",
          PER_HOUR, OPTIMAL, gaps=("1a", "1b", "2"), model="ours")
@@ -186,11 +198,9 @@ def algorithm_name(algo_id: str) -> str:
 def list_algorithms(models_dir=None) -> list[dict]:
     out = []
     for s in sorted(_SPECS.values(), key=lambda s: s.order):
-        if s.model is None:
-            trained = True
-        else:
-            trained = bool(models_dir is not None
-                           and (Path(models_dir) / f"{s.model}.npz").exists())
+        files = s.required_files()
+        trained = not files or bool(models_dir is not None and all(
+            (Path(models_dir) / f).exists() for f in files))
         out.append({"id": s.id, "name": s.name, "family": s.family, "short": s.short,
                     "gaps": list(s.gaps), "model": s.model, "trained": trained,
                     "available": s.factory is not None, "fair_means": s.fair_means,

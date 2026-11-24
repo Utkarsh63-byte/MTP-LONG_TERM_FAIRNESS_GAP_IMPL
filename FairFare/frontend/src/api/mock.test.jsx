@@ -86,9 +86,11 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     const algos = await backend.algorithms(city.id);
     for (const a of algos) expectShape(a, 'Algorithm');
     const ids = algos.map((a) => a.id);
-    // the app's nine rules, in display order
+    // the app's ten rules, in display order
     expect(ids).toEqual(['nearest', 'greedy_eff', 'greedy', 'reassign', 'laf', 'brp',
-      'kang', 'ours', 'ours_hungarian']);
+      'kang', 'ours', 'ours_riders', 'ours_hungarian']);
+    expect(algos.find((a) => a.id === 'ours_riders')).toMatchObject({ family: 'yours', model: null,
+      gaps: ['1a', '1b', '2', '3'] });
     for (const a of algos) {
       expect(typeof a.fair_means).toBe('string');
       expect(a.fair_means.length).toBeGreaterThan(0);
@@ -283,7 +285,7 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     const s = await backend.session();
     const res = await backend.results(s.city);
     expectShape(res, 'Results');
-    expect(res.rows.length).toBe(9);
+    expect(res.rows.length).toBe(10);
     for (const r of res.rows) {
       expectShape(r, 'ResultRow');
       expect(Number.isInteger(r.idle)).toBe(true);
@@ -298,8 +300,11 @@ describe('mock backend: REST shapes follow CONTRACTS section 7', () => {
     expectShape(learn, 'Learn');
     expect(learn.concepts.length).toBeGreaterThanOrEqual(6);
     for (const c of learn.concepts) expectShape(c, 'Concept');
-    expect(learn.algorithms).toHaveLength(9);
+    expect(learn.algorithms).toHaveLength(10);
     expect(learn.concepts.map((c) => c.id)).not.toContain('maxmin');
+    expect(learn.concepts.map((c) => c.id)).toContain('riders');
+    const riders = learn.algorithms.find((a) => a.id === 'ours_riders');
+    expect(riders.choice).toBe(learn.algorithms.find((a) => a.id === 'ours').choice);
     for (const a of learn.algorithms) {
       expectShape(a, 'LearnAlgorithm');
       for (const st of a.steps) expectShape(st, 'LearnStep');
@@ -456,7 +461,7 @@ describe('mock backend: ride status flow', () => {
     expect(dec.chosen_driver_id).toBe(r.driver.id);
     for (const c of dec.candidates) {
       expectShape(c, 'Candidate');
-      expect(c.score).toBeCloseTo(c.value - c.pay_penalty - c.access_penalty + c.future, 9);
+      expect(c.score).toBeCloseTo(c.value - c.pay_penalty - c.access_penalty + c.future + c.rider, 9);
       // rate = value per hour (what the rule balances), pay_rate = take-home pay per hour
       expect(c.pay_rate).toBeGreaterThan(0);
       expect(c.pay_rate).not.toBeCloseTo(c.rate, 0);
@@ -465,12 +470,12 @@ describe('mock backend: ride status flow', () => {
     expectShape(dec.counterfactual, 'Counterfactual');
   });
 
-  test('a ride with no driver expires after 900 s', async () => {
+  test('a ride with no driver expires after 2 minutes', async () => {
     const { backend, engine, geo, ids } = await personasOnly();
     for (const id of ids) await backend.setOnline(id, false);
     const p = geo.places[0];
     const ride = await backend.requestRide(p, geo.places[1]);
-    engine.step(890);
+    engine.step(110);
     expect(engine.ride(ride.id).status).toBe('searching');
     engine.step(20);
     expect(engine.ride(ride.id).status).toBe('expired');
@@ -673,6 +678,7 @@ describe('mock backend: one fleet, no demo switches', () => {
 describe('mock backend: the service guarantee is always on (CONTRACTS 6.2 rule 12)', () => {
   test('a rider-tab ride no trip pays for still goes to the best-ranked driver at once', async () => {
     const { backend, engine, s, geo } = await personasOnly();
+    await backend.control('algorithm', 'ours');            // a rule that may refuse
     // far from every demo driver and a short trip: no driver would earn from it
     const ride = await backend.requestRide(placeNamed(geo, 'Vidhana Soudha'), placeNamed(geo, 'Cubbon Park'));
     engine.step(31);
@@ -683,7 +689,18 @@ describe('mock backend: the service guarantee is always on (CONTRACTS 6.2 rule 1
     expect(dec.explanation).toMatch(/^Every score was at or below zero, so FairFare would normally let the ride wait; a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one\. /);
   });
 
-  test('nobody in reach: the pickup radius grows 50% a minute, up to twice the usual', async () => {
+  test('FairFare + riders, the default rule, sends that ride without needing the guarantee', async () => {
+    const { backend, engine, s, geo } = await personasOnly();
+    expect(s.algorithm).toBe('ours_riders');
+    const ride = await backend.requestRide(placeNamed(geo, 'Vidhana Soudha'), placeNamed(geo, 'Cubbon Park'));
+    engine.step(31);
+    const r = engine.ride(ride.id);
+    expect(r.status).toBe('arriving');
+    const dec = await backend.decision(r.decision_id);
+    expect(dec.explanation).not.toMatch(/would normally let the ride wait/);
+    for (const c of dec.candidates) expect(c.rider).toBeGreaterThan(0);
+  });
+  test('nobody in reach: the ride expires after 2 minutes and the pickup radius never grows', async () => {
     const { backend, engine, geo } = await personasOnly();
     // Jayanagar is beyond the usual pickup reach of all three demo drivers
     const z = geo.nodes.find((n) => n.name === 'Jayanagar');
@@ -691,10 +708,9 @@ describe('mock backend: the service guarantee is always on (CONTRACTS 6.2 rule 1
     engine.step(31);
     expect(engine.ride(ride.id).status).toBe('searching');
     const r = stepUntil(engine, ride.id, (x) => x.status !== 'searching', 240, 10);
-    expect(r.status).toBe('arriving');
-    expect(r.assigned_at - r.requested_at).toBeGreaterThanOrEqual(60);
-    const dec = await backend.decision(r.decision_id);
-    expect(dec.candidates.find((c) => c.chosen).pickup_km).toBeGreaterThan(MAX_PICKUP_KM);
+    expect(r.status).toBe('expired');
+    expect(r.driver).toBeNull();
+    expect(MAX_PICKUP_KM).toBeGreaterThan(0);
   });
 });
 

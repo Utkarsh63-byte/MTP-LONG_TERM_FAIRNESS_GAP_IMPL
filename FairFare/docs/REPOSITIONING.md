@@ -1,10 +1,10 @@
 # RL-based driver repositioning
 
-FairFare's dispatcher (the thesis rule, MOMAQL with hours-aware fairness) decides
-**which free driver gets a ride**. Repositioning is a second, separate decision
-layer: **where a driver who is left free should wait**. It never changes the
-dispatcher. With repositioning off, every offline number and every live session
-is exactly what it was before (tested array for array).
+FairFare's dispatcher (the app's default rule, FairFare + riders) decides **which
+free driver gets a ride**. Repositioning is a second, separate decision layer:
+**where a driver who is left free should wait**. It never changes the dispatcher.
+With repositioning off, every offline number and every live session is exactly
+what it was before (tested array for array).
 
 Code: `backend/fairfare/reposition/` (`core.py` formulation, `sim.py` slot
 environment, `train.py`, `experiments.py`), live integration in
@@ -82,15 +82,17 @@ Training is offline and leak-free (same protocol as the dispatcher's training):
   a **seasonal-naive forecast week**; each episode runs one of each.
 * Travel tables built only from trips before the test week, for what happens as
   well as for what the policy sees; forecast lags of 168 h or more.
-* The dispatcher in training is the trained FairFare rule (`ours.npz`), unchanged.
+* The dispatcher in training is the app's default rule, FairFare + riders
+  (`ours_riders`, its `rider_term.json`), unchanged; the table is retrained whenever
+  that rule changes (user test 4 moved it from FairFare to FairFare + riders).
 * A test proves it: scrambling test-week demand, the all-trips travel tables and
   test-week trips leaves the trained table bit-for-bit identical.
 
 | city | episodes | states visited | (state, action) pairs tried | training time |
 |---|---|---|---|---|
-| New York | 40 | 55,148 of 84,564 | 212,549 | 173 s |
-| Chicago | 40 | 38,829 of 74,844 | 125,770 | 277 s |
-| Bengaluru | 40 | 24,388 of 46,656 | 84,854 | 211 s |
+| New York | 40 | 57,010 of 84,564 | 216,721 | 140 s |
+| Chicago | 40 | 44,059 of 74,844 | 146,226 | 247 s |
+| Bengaluru | 40 | 23,851 of 46,656 | 84,138 | 210 s |
 
 Saved as `data/models/<city>/reposition.npz` (Q, visit counts, neighbour table)
 and `reposition.json` (settings, reward normalisers, training history). The live
@@ -128,9 +130,8 @@ cd FairFare/backend
 node ../scripts/screenshots_reposition.mjs http://127.0.0.1:8000 ../docs/screenshots rl
 ```
 
-The live app offers two modes, Off and RL. The random and highest-demand rules
-exist only as baselines in the offline comparison below (the brief asked for that
-four-way comparison).
+The app has two modes, Off and RL, live and offline (user test 4 removed the random
+and highest-demand modes).
 
 API: `POST /api/session/control {"action": "reposition", "value": "off|rl"}`,
 `POST /api/session {"reposition": "rl"}`, `GET /api/repositioning`,
@@ -138,70 +139,54 @@ API: `POST /api/session/control {"action": "reposition", "value": "off|rl"}`,
 
 ## 5. Offline comparison (test week, 3 seeds, mean +- sd)
 
-Same scenario per seed for all four configurations (same fleet, requests,
-dispatcher). Seed 0 is the offline Results week; seeds 1-2 re-sample its
-requests (and, in New York, the simulated fleet). "Wait" is the travel time from
-the driver to the pickup at assignment (the research environment serves a
-request in the 5-minute slot it arrives in). Repositioning cost = km driven
-empty to reposition x the city's value per km; net value = total value - that
-cost. The "none" run of seed 0 is checked to equal the offline FairFare replay
-exactly (`identity_check` in each `repositioning.json`).
+Two configurations on the same scenario per seed (same fleet, requests and
+dispatcher, FairFare + riders): no repositioning and RL. Seed 0 is the offline
+Results week; seeds 1-2 re-sample its requests (and, in New York, the simulated
+fleet). "Wait" is the travel time from the driver to the pickup at assignment (the
+research environment serves a request in the 5-minute slot it arrives in).
+Repositioning cost = km driven empty to reposition x the city's value per km; net
+value = total value - that cost. The "none" run of seed 0 is checked to equal the
+offline FairFare + riders replay exactly (`identity_check` in each
+`repositioning.json`).
 
 ### New York City
 
 | Configuration | Served % | Wait min | Idle h/driver | Pickup km | Repo km | Repo cost $ | Total value $ | Net value $ | PT/FT value/h | Between var | Var(busy share) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| No repositioning | 65.2 ± 2.6 | 6.45 ± 0.04 | 20.9 ± 1.6 | 1.63 ± 0.02 | 0 | 0 | 39,525 ± 334 | 39,525 ± 334 | 0.978 ± 0.006 | 0.0064 ± 0.0033 | 0.0074 ± 0.0003 |
-| Random | 76.5 ± 1.7 | 6.91 ± 0.07 | 13.9 ± 1.4 | 1.74 ± 0.02 | 12,422 ± 711 | 49,119 ± 2,811 | 38,563 ± 423 | -10,557 ± 3,057 | 0.977 ± 0.007 | 0.0063 ± 0.0033 | 0.0057 ± 0.0007 |
-| Highest demand | 67.3 ± 1.7 | 6.55 ± 0.05 | 18.3 ± 1.7 | 1.60 ± 0.00 | 5,231 ± 213 | 20,682 ± 843 | 39,280 ± 464 | 18,597 ± 947 | 0.973 ± 0.008 | 0.0090 ± 0.0049 | 0.0101 ± 0.0006 |
-| RL | 70.0 ± 1.2 | 6.78 ± 0.12 | 19.8 ± 1.9 | 1.71 ± 0.04 | 1,247 ± 118 | 4,932 ± 466 | 39,254 ± 294 | 34,322 ± 319 | 0.979 ± 0.008 | 0.0062 ± 0.0053 | 0.0058 ± 0.0004 |
+| No repositioning | 98.0 ± 0.5 | 6.31 ± 0.15 | 18.0 ± 1.9 | 1.52 ± 0.04 | 0 | 0 | 42,767 ± 391 | 42,767 ± 391 | 0.968 ± 0.012 | 0.0168 ± 0.0126 | 0.0102 ± 0.0012 |
+| RL | 98.3 ± 0.3 | 6.27 ± 0.13 | 17.8 ± 1.9 | 1.50 ± 0.03 | 418 ± 72 | 1,654 ± 283 | 43,301 ± 190 | 41,647 ± 473 | 0.960 ± 0.008 | 0.0246 ± 0.0089 | 0.0097 ± 0.0016 |
 
 ### Chicago
 
 | Configuration | Served % | Wait min | Idle h/driver | Pickup km | Repo km | Repo cost $ | Total value $ | Net value $ | PT/FT value/h | Between var | Var(busy share) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| No repositioning | 39.2 ± 0.8 | 7.87 ± 0.04 | 33.3 ± 0.1 | 2.69 ± 0.04 | 0 | 0 | 82,866 ± 1,167 | 82,866 ± 1,167 | 1.001 ± 0.005 | 0.0087 ± 0.0057 | 0.0069 ± 0.0004 |
-| Random | 57.2 ± 0.5 | 9.45 ± 0.01 | 23.8 ± 0.1 | 3.39 ± 0.01 | 24,324 ± 431 | 87,196 ± 1,546 | 74,895 ± 2,040 | -12,301 ± 2,906 | 0.996 ± 0.006 | 0.0036 ± 0.0033 | 0.0081 ± 0.0004 |
-| Highest demand | 42.9 ± 1.7 | 7.56 ± 0.08 | 31.3 ± 0.2 | 2.49 ± 0.05 | 5,691 ± 63 | 20,400 ± 226 | 83,262 ± 1,308 | 62,862 ± 1,403 | 0.997 ± 0.010 | 0.0059 ± 0.0038 | 0.0084 ± 0.0003 |
-| RL | 44.4 ± 1.0 | 8.10 ± 0.08 | 32.2 ± 0.1 | 2.81 ± 0.02 | 1,798 ± 121 | 6,447 ± 434 | 83,222 ± 319 | 76,775 ± 748 | 0.998 ± 0.010 | 0.0131 ± 0.0116 | 0.0058 ± 0.0003 |
+| No repositioning | 97.0 ± 0.1 | 7.23 ± 0.03 | 26.9 ± 0.0 | 2.19 ± 0.00 | 0 | 0 | 101,727 ± 779 | 101,727 ± 779 | 1.040 ± 0.018 | 0.0413 ± 0.0316 | 0.0053 ± 0.0006 |
+| RL | 97.5 ± 0.0 | 7.05 ± 0.04 | 26.3 ± 0.1 | 2.11 ± 0.00 | 1,832 ± 29 | 6,568 ± 105 | 107,478 ± 267 | 100,910 ± 197 | 1.028 ± 0.027 | 0.0307 ± 0.0315 | 0.0051 ± 0.0004 |
 
 ### Bengaluru (synthetic city)
 
 | Configuration | Served % | Wait min | Idle h/driver | Pickup km | Repo km | Repo cost ₹ | Total value ₹ | Net value ₹ | PT/FT value/h | Between var | Var(busy share) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| No repositioning | 51.7 ± 1.0 | 14.51 ± 0.33 | 28.5 ± 0.2 | 3.97 ± 0.08 | 0 | 0 | 268,354 ± 11,591 | 268,354 ± 11,591 | 1.034 ± 0.011 | 0.519 ± 0.316 | 0.0104 ± 0.0003 |
-| Random | 59.4 ± 0.8 | 14.70 ± 0.18 | 21.7 ± 0.3 | 3.95 ± 0.02 | 18,506 ± 497 | 483,154 ± 12,989 | 286,505 ± 10,800 | -196,649 ± 21,385 | 1.034 ± 0.004 | 0.559 ± 0.185 | 0.0085 ± 0.0008 |
-| Highest demand | 55.9 ± 1.1 | 14.53 ± 0.06 | 25.2 ± 0.3 | 3.87 ± 0.02 | 9,887 ± 204 | 258,145 ± 5,338 | 264,645 ± 12,104 | 6,500 ± 6,852 | 1.052 ± 0.011 | 1.446 ± 0.197 | 0.0081 ± 0.0008 |
-| RL | 54.3 ± 0.9 | 14.54 ± 0.21 | 28.0 ± 0.2 | 3.95 ± 0.05 | 759 ± 27 | 19,829 ± 707 | 272,197 ± 13,906 | 252,367 ± 13,243 | 1.032 ± 0.021 | 0.625 ± 0.385 | 0.0092 ± 0.0006 |
+| No repositioning | 77.9 ± 0.6 | 14.98 ± 0.29 | 26.0 ± 0.1 | 3.93 ± 0.07 | 0 | 0 | 342,914 ± 14,064 | 342,914 ± 14,064 | 1.119 ± 0.033 | 19.68 ± 8.16 | 0.0149 ± 0.0017 |
+| RL | 77.8 ± 0.6 | 15.05 ± 0.12 | 25.8 ± 0.1 | 3.94 ± 0.03 | 410 ± 56 | 10,697 ± 1,460 | 340,682 ± 11,501 | 329,985 ± 11,739 | 1.100 ± 0.047 | 16.63 ± 10.82 | 0.0148 ± 0.0031 |
 
 ### What the numbers show (and do not show)
 
-* **Every repositioning mode serves more riders** than none, on every seed in
-  every city. The FairFare dispatcher declines pairings whose score is at or
-  below zero; moving free drivers changes their pickup distances and future
-  values, so more pairings score positive. Random serves the most, but drives
-  10 to 24 times as far as RL and loses more than all the value it gains.
-* **RL against no repositioning:** served +4.8 points (New York), +5.2
-  (Chicago), +2.6 (Bengaluru), on 3 of 3 seeds; idle time lower and busy-share
-  variance lower on 3 of 3 seeds in all three cities; total value about equal
-  (-0.7 %, +0.4 %, +1.4 %). **Net value is lower** (-13 %, -7 %, -6 %), because
-  under the research price of an empty kilometre the cost of repositioning is
-  larger than the value it adds. Pickup wait is slightly longer in New York and
-  Chicago (+0.3 and +0.2 min). The PT/FT value-per-hour ratio does not change
-  beyond seed noise, and the between-group variance moves both ways across seeds.
-* **RL against the highest-demand heuristic:** RL drives about a quarter as far
-  (New York 1,247 km against 5,231 km), keeps much more net value in all three
-  cities, and has lower busy-share variance in New York and Chicago (there the
-  heuristic sends drivers to the same busy zones and raises it above "none"); in
-  Bengaluru the heuristic's busy-share variance is lower than RL's. The
-  heuristic has shorter pickups in all three and, in Chicago, slightly more
-  value; it serves more riders in Bengaluru and fewer in New York and Chicago.
-* So: of the three repositioning modes RL has the lowest cost and the highest
-  net value in every city, and it raises service and lowers idle time against
-  no repositioning, but it does **not** beat "no repositioning" on net value, it
-  is not the best mode on busy-share variance everywhere (random in New York and
-  the heuristic in Bengaluru are lower), and it does not improve the thesis's
-  value-per-hour fairness. These are three seeds of one test week.
+* **Once riders count in dispatch there is little left to fix.** FairFare + riders
+  already serves 98.0 / 97.0 / 77.9 % without repositioning (FairFare served
+  65.2 / 39.2 / 51.7 % on the same weeks, because it declined pairings that scored at
+  or below zero).
+* **RL against no repositioning:** served +0.2 points in New York and +0.5 in
+  Chicago (3 of 3 seeds), -0.04 in Bengaluru; idle time lower on 3 of 3 seeds in
+  every city; total value +1.2 % and +5.7 % (3 of 3) in New York and Chicago, -0.7 %
+  in Bengaluru. **Net value is lower in every city** (-2.6 %, -0.8 %, -3.8 %, 0 of 3
+  seeds better): the empty kilometres cost more than the value they add. In Chicago
+  it also brings the PT/FT ratio closer to 1.00 and lowers the between-group
+  variance on 3 of 3 seeds.
+* This matches the research lab, where repositioning retrained under rule B
+  (FairFare + riders without the floor) also cost 1 to 4 % of net value
+  (docs/RESEARCH_LAB.md, section 6). RL repositioning stays **off by default**.
+* These are three seeds of one test week.
 
 ## 6. Known limitations
 

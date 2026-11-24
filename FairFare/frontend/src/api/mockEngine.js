@@ -2,7 +2,7 @@
 // session starts at the city's local time: the same weekday and time of day in a
 // 7-day window of data that holds 5 to 6 days of history (adapter.live_window).
 // Simulated time `t` is seconds since that window's first 00:00. It follows the
-// same rules in a simpler form: requests wait up to 15 min, dispatch every 30 s,
+// same rules in a simpler form: requests wait up to 2 min, dispatch every 30 s,
 // manual drivers get offers that wait 15 real seconds, cars drive L-shaped paths.
 
 import { mulberry32, hashString } from './random';
@@ -10,7 +10,7 @@ import { haversineKm, lPath, pathLengthKm, pointAlong, round5, toLonLat } from '
 import {
   MAX_DROPOFF_OUT_KM, MOCK_CITY_META, ZONE_LIST, PLACE_LIST, zoneOf, randomPointInZone, serviceArea, ZONE_BY_NAME,
 } from './mockCity';
-import { ALGO_BY_ID, PROFILE, scoreCandidates, explainChoice, ruleKind, ruleLabel } from './mockRules';
+import { ALGO_BY_ID, PROFILE, scoreCandidates, explainChoice, noRefusal, ruleKind, ruleLabel } from './mockRules';
 import { fmtHours, fmtKm, fmtMoney, fmtRate, firstName } from '../lib/format';
 
 export const DAY = 86400;
@@ -24,17 +24,15 @@ const DATA_WEEKS = ['2024-02-19', '2024-02-26', '2024-03-04']; // training week,
 const WINDOW_DAYS = 7;
 const HISTORY_DAYS = 5;
 export const DISPATCH_S = 30;
-export const PATIENCE_S = 900;
+export const PATIENCE_S = 120; // a rider gets a driver within 2 minutes or the ride expires
 export const OFFER_TIMEOUT_S = 15;
 export const MAX_PICKUP_KM = 4.5;
-export const GUARANTEE_AFTER_S = 120; // a waiting background ride then goes to the best free driver
-const RADIUS_GROWTH_PER_MIN = 0.5; // a rider-tab ride nobody can reach: +50% pickup radius a minute,
-const RADIUS_MAX_FACTOR = 2; // up to twice the usual
 const SUBSTEP_S = 5;
 const HISTORY_EVERY_S = 600;
 const MAX_HISTORY = 1000;
 const MAX_DECISIONS = 500;
 const FPK = 30; // ₹ per km in the money utility
+const MOCK_TRIP_VALUE = FPK * 4; // FairFare + riders' U: a typical trip's value (4 km) in the mock city
 const BASE_RATE_FT = 85; // ₹ of value per hour, full-time drivers in the warm start
 const BASE_PAY_FT = 150; // ₹ of take-home pay per hour, full-time drivers in the warm start
 const CUR = MOCK_CITY_META.currency;
@@ -127,14 +125,15 @@ function gini(xs) {
 
 export class MockEngine {
   constructor(opts = {}) {
-    this.opts = { seed: 7, algorithm: 'ours', speed: 10, backgroundDrivers: 60, backgroundDemand: true, ...opts };
+    // the server's default rule (api/app.py DEFAULT_RULES): FairFare + riders
+    this.opts = { seed: 7, algorithm: 'ours_riders', speed: 10, backgroundDrivers: 60, backgroundDemand: true, ...opts };
     this.now = opts.now ?? (() => Date.now()); // real time, for offer time-outs
     this.wallClock = opts.wallClock ?? (() => Date.now()); // the wall clock a session starts from
     this.reset({ algorithm: this.opts.algorithm, speed: this.opts.speed });
   }
 
   // ------------------------------------------------------------ setup
-  reset({ algorithm = this.algorithm ?? 'ours', speed = this.speed ?? 10 } = {}) {
+  reset({ algorithm = this.algorithm ?? 'ours_riders', speed = this.speed ?? 10 } = {}) {
     this.rng = mulberry32(this.opts.seed);
     this.window = liveWindow(this.wallClock()); // every (re)start maps the current local time again
     this.startT = this.window.startT;
@@ -421,10 +420,10 @@ export class MockEngine {
       this._moveDriver(d, t1);
       this._applyShift(d, t1);
     }
+    // as the server: a searching ride expires after PATIENCE_S; an offered one waits for the
+    // Driver tab and expires only if the offer comes back after that (see _declineOffer)
     for (const ride of this.rides.values()) {
-      if ((ride.status === 'searching' || ride.status === 'offered') && t1 - ride.requested_at >= PATIENCE_S) {
-        this._expire(ride);
-      }
+      if (ride.status === 'searching' && t1 - ride.requested_at >= PATIENCE_S) this._expire(ride);
     }
     while (this.nextHistoryT <= t1) {
       const pt = this._historyPoint();
@@ -585,7 +584,10 @@ export class MockEngine {
    * the ride and the explanation says why (as the server does).
    */
   _decide(ride, cands, algo, other, { record = true, requireEarn = false, force = null } = {}) {
-    const req = { tripKm: ride.distance_km, c: this._cMult(), destW: ZONE_LIST[ride.d].weight };
+    const req = {
+      tripKm: ride.distance_km, c: this._cMult(), destW: ZONE_LIST[ride.d].weight,
+      wait: Math.min(1, Math.max(0, (this.t - ride.requested_at) / PATIENCE_S)), tripValue: MOCK_TRIP_VALUE,
+    };
     const fleet = this._fleetStats();
     const info = cands.map(({ d, pickupKm }) => ({
       id: d.id, group: d.group, hours: d.onlineSec / 3600, cum: d.cum,
@@ -593,14 +595,15 @@ export class MockEngine {
     }));
     const rows = (id, needEarn = requireEarn) => {
       const scores = scoreCandidates(id, req, info, fleet, FPK);
-      const eligible = (s) => !needEarn || ruleKind(id) === 'nearest' || s.earn > 0;
+      // FairFare + riders never refuses a rider next to a free driver: every candidate counts
+      const eligible = (s) => !needEarn || ruleKind(id) === 'nearest' || noRefusal(id) || s.earn > 0;
       const best = scores.reduce((b, s) => (eligible(s) && (b == null || s.score > b.score) ? s : b), null);
       const list = scores.map((s, k) => {
         const d = cands[k].d;
         return {
           driver_id: d.id, name: d.name, group: d.group,
           pickup_km: round(cands[k].pickupKm, 2), pickup_min: round(this._minutes(cands[k].pickupKm), 1),
-          value: s.value, pay_penalty: s.pay_penalty, access_penalty: s.access_penalty, future: s.future, score: s.score,
+          value: s.value, pay_penalty: s.pay_penalty, access_penalty: s.access_penalty, future: s.future, rider: s.rider, score: s.score,
           hours_week: round(d.onlineSec / 3600, 2), rate: round(s.rate, 2),
           pay_rate: d.onlineSec > 180 ? round(d.earned / (d.onlineSec / 3600), 2) : null,
           busy_share: round(d.busySec / Math.max(d.onlineSec, 1), 3), chosen: s === best,
@@ -645,7 +648,7 @@ export class MockEngine {
       let why;
       if (ride.manual) why = 'a rider is never left waiting while a driver is free within reach, so it goes to the best-ranked one';
       else {
-        why = `after ${Math.round((this.t - ride.requested_at) / 60)} minutes of waiting a rider is never left waiting `
+        why = `before its ${PATIENCE_S / 60} minutes run out a rider is never left waiting `
           + 'while a driver is free within reach, so it goes to the best-ranked one';
       }
       dec.explanation = `Every score was at or below zero, so ${label} would normally let the ride wait; ${why}. ${dec.explanation}`;
@@ -665,11 +668,9 @@ export class MockEngine {
     return ride ? ride.dropoff : this._posOf(d);
   }
 
-  /** Pickup radius: the usual one, growing 50% a minute for a rider-tab ride nobody can reach. */
-  _radius(ride) {
-    if (!ride.manual) return MAX_PICKUP_KM;
-    const minutes = Math.floor(Math.max(0, this.t - ride.requested_at) / 60);
-    return MAX_PICKUP_KM * Math.min(RADIUS_MAX_FACTOR, 1 + RADIUS_GROWTH_PER_MIN * minutes);
+  /** True when this dispatch round is the ride's last: it expires before the next one. */
+  _lastRound(ride) {
+    return this.t + DISPATCH_S > ride.requested_at + PATIENCE_S + 1e-9;
   }
 
   /**
@@ -702,10 +703,10 @@ export class MockEngine {
     const taken = new Set();
     for (const ride of waiting) {
       if (ride.status !== 'searching') continue;
-      const cands = this._candidates(ride, { taken, maxKm: this._radius(ride) });
+      const cands = this._candidates(ride, { taken });
       if (!cands.length) continue;
-      // the service guarantee: a rider-tab ride at once, a background ride after a wait
-      const guaranteed = ride.manual || this.t - ride.requested_at >= GUARANTEE_AFTER_S - 1e-9;
+      // the service guarantee: a rider-tab ride at once, a background ride at its last round
+      const guaranteed = ride.manual || this._lastRound(ride);
       const res = this._decide(ride, cands, this.algorithm, this._otherRule(this.algorithm),
         { requireEarn: true, force: guaranteed ? 'guarantee' : null });
       if (!res) continue;
@@ -768,6 +769,7 @@ export class MockEngine {
         ? `${d.short} let the offer for ride #${ride.id} run out`
         : `${d.short} declined ride #${ride.id}`);
       this._touch(ride);
+      if (this.t - ride.requested_at >= PATIENCE_S) this._expire(ride);
     }
   }
 

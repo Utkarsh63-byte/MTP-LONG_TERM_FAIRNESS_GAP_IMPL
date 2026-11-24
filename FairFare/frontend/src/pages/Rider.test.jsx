@@ -67,10 +67,16 @@ describe('Rider: the default pickup and what the sheets say', () => {
   }
 
   test('while searching it says what the rule is doing; every driver nearby competes', async () => {
+    const backend = makeMock();                     // the default rule: FairFare + riders
+    await requestToForum(backend);
+    expect(await screen.findByText('FairFare + riders is choosing the driver nearby who keeps pay per hour fair')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/every \d+ seconds|fairly|spotlight|demo focus/i);
+  });
+  test('FairFare itself is named "FairFare" in the searching line', async () => {
     const backend = makeMock();
+    await backend.control('algorithm', 'ours');
     await requestToForum(backend);
     expect(await screen.findByText('FairFare is choosing the driver nearby who keeps pay per hour fair')).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/every \d+ seconds|fairly|spotlight|demo focus/i);
   });
 
   test('another rule is named in the searching line', async () => {
@@ -87,9 +93,9 @@ describe('Rider: the default pickup and what the sheets say', () => {
     fireEvent.change(await screen.findByPlaceholderText(/where to\?/i), { target: { value: 'forum' } });
     fireEvent.click(await screen.findByRole('button', { name: /forum mall/i }));
     await screen.findByRole('button', { name: /request fairfare/i });
-    expect(screen.getByText('Your driver is chosen by FairFare (hours-aware fairness)')).toBeInTheDocument();
-    const info = screen.getByRole('link', { name: /how fairfare \(hours-aware fairness\) chooses/i });
-    expect(info).toHaveAttribute('href', '/learn#algo-ours');
+    expect(screen.getByText('Your driver is chosen by FairFare + riders (no refusals)')).toBeInTheDocument();
+    const info = screen.getByRole('link', { name: /how fairfare \+ riders \(no refusals\) chooses/i });
+    expect(info).toHaveAttribute('href', '/learn#algo-ours_riders');
     expect(info).toHaveAttribute('target', '_blank');
     expect(screen.queryByText(/no car nearby/i)).not.toBeInTheDocument();
   });
@@ -105,7 +111,7 @@ describe('Rider: the default pickup and what the sheets say', () => {
     act(() => { backend.server.engine.step(31); });
     pump(backend);
     expect(await screen.findByRole('heading', { name: 'A driver is looking at your request' })).toBeInTheDocument();
-    expect(screen.getByText(`They have ${s.offer_timeout_s} seconds to accept; if they do not, FairFare chooses again.`)).toBeInTheDocument();
+    expect(screen.getByText(`They have ${s.offer_timeout_s} seconds to accept; if they do not, FairFare + riders chooses again.`)).toBeInTheDocument();
     tab.close();
   });
 

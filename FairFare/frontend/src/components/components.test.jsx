@@ -102,8 +102,15 @@ describe('small components', () => {
   test('score bar splits the score into its parts', () => {
     render(<ScoreBar value={40} pay={-7.5} access={0.6} future={2} scale={60} />);
     const bar = screen.getByTestId('score-bar');
-    expect(bar.querySelectorAll('[data-part]').length).toBe(4);
+    expect(bar.querySelectorAll('[data-part]').length).toBe(5);
+    expect(bar.querySelector('[data-part="rider"]').style.width).toBe('0%');
     expect(bar).toHaveAttribute('aria-label', 'value 40.0, pay penalty -7.5, access penalty 0.6, future value 2.0, score 48.9');
+  });
+  test("score bar: FairFare + riders' rider term is a fifth part of the score", () => {
+    render(<ScoreBar value={-4} pay={2} access={1} future={0} rider={30} scale={{ neg: 7, pos: 30 }} />);
+    const bar = screen.getByTestId('score-bar');
+    expect(bar.querySelector('[data-part="rider"]').style.width).not.toBe('0%');
+    expect(bar).toHaveAttribute('aria-label', 'value -4.0, pay penalty 2.0, access penalty 1.0, future value 0.0, rider term 30.0, score 23.0');
   });
 
   test('phone frame wraps its screen', () => {

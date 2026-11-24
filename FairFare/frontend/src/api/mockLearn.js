@@ -81,6 +81,13 @@ const TEXT = {
     weaknesses: ['Gives up a little total value', 'Needs a trained value table'],
     paper: 'This thesis',
   },
+  ours_riders: {
+    how: "FairFare + riders, the thesis's fix for riders (Gap 3): FairFare's pay and access penalties without the learned future value, plus a rider term worth half a typical trip that grows to a whole one by the end of the 2-minute wait. Each batch is one optimal matching that never leaves a rider next to a free driver.",
+    formula: 'score = U_c − ω_r·(λ_w·ΔVar_within(rate) + λ_b·ΔVar_between(rate)) − λ_u·ω_u·ΔVar(busy share) + U·β·(1 + κ·w)',
+    strengths: ['Never refuses a rider a free driver can reach', 'Keeps FairFare\'s hours-aware fairness', 'No table to train'],
+    weaknesses: ['Serving every rider can widen the pay gap where trips are scarce'],
+    paper: 'This thesis (Gap 3, chosen in the research lab)',
+  },
   ours_hungarian: {
     how: "FairFare's scores solved as one optimal matching per batch: learned values plus Hungarian (KM) matching, the idea behind DiDi's KDD 2018 dispatcher.",
     formula: 'max Σ score_ij  (FairFare scores) over one-to-one matchings',
@@ -110,8 +117,11 @@ const CONCEPTS = [
     text: 'Learned rules keep a table V(time, zone, state) of how much a driver standing there can still earn. Training replays weeks and nudges each entry toward the reward plus the discounted value of where the trip ends.',
     formula: 'V(s) ← V(s) + α·(r + γ^k·V(s′) − V(s))' },
   { id: 'matching', title: 'Greedy versus optimal matching',
-    text: 'Greedy takes the best pair, then the best of what is left. An optimal (Hungarian) matching solves the whole batch for the best total. REASSIGN, LAF and FairFare + optimal matching match each batch this way; the other rules pick greedily or request by request.',
+    text: 'Greedy takes the best pair, then the best of what is left. An optimal (Hungarian) matching solves the whole batch for the best total. REASSIGN, LAF, FairFare + riders and FairFare + optimal matching match each batch this way; the other rules pick greedily or request by request.',
     formula: 'max Σ score_ij  subject to one driver per request' },
+  { id: 'riders', title: 'Riders in the objective (Gap 3)',
+    text: 'Every other rule counts drivers only: a rider nobody serves costs it nothing, so it may leave a rider waiting next to free drivers when every score is at or below zero. FairFare + riders adds what serving the rider is worth and never leaves a rider next to a free driver.',
+    formula: 'score = FairFare\'s score without future value + U·β·(1 + κ·w),  w = time waited / 2 min' },
   { id: 'leakage', title: 'No peeking at the test week',
     text: 'The dispatcher\'s travel tables come only from trips before the test week, while the world that scores outcomes uses all trips. Otherwise the dispatcher would know tomorrow\'s traffic and look better than it could be.',
     formula: 'dispatcher: tables(trips before test week);  world: tables(all trips)' },
@@ -160,6 +170,7 @@ export function learnPayload() {
       pay_penalty: r1(s.pay_penalty),
       access_penalty: r1(s.access_penalty),
       future: r1(s.future),
+      ...(s.rider ? { rider: r1(s.rider) } : {}),
       score: r1(s.score),
     }));
     const best = rows.reduce((b, r) => (b == null || r.score > b.score ? r : b), null);
@@ -174,8 +185,11 @@ export function learnPayload() {
           rows: rows.map(({ driver, group, hours, earned, rate, pickup_km }) => ({ driver, group, hours, earned, rate, pickup_km })) },
         { title: 'Score parts', text: learned
           ? 'Future value is 0 in this toy because the value table is untrained.'
-          : 'score = value − pay penalty − access penalty + future.',
-          rows: rows.map(({ driver, value, pay_penalty, access_penalty, future, score }) => ({ driver, value, pay_penalty, access_penalty, future, score })) },
+          : a.id === 'ours_riders'
+            ? 'score = value − pay penalty − access penalty + rider term (the same for every driver of this ride).'
+            : 'score = value − pay penalty − access penalty + future.',
+          rows: rows.map(({ driver, value, pay_penalty, access_penalty, future, rider, score }) => ({
+            driver, value, pay_penalty, access_penalty, future, ...(rider != null ? { rider } : {}), score })) },
         { title: 'Choice', text: `Highest score: ${best.driver} (${best.score}).`, rows: [] },
       ],
       verdict: verdict(a.id, best, rows),

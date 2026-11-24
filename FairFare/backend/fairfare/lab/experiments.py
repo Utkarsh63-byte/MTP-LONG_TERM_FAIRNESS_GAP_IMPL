@@ -79,9 +79,6 @@ def make_bench(city: str, log=None) -> Bench:
 
 
 # --------------------------------------------------------------------------
-FLOOR = 1e-6       # x U: the score floor of "no refusal" dispatchers
-
-
 def dispatcher(bench: Bench, spec: dict, sc, rider_value=None):
     """Build the dispatcher of a spec. Returns (policy, hooks, prices).
 
@@ -117,10 +114,10 @@ def dispatcher(bench: Bench, spec: dict, sc, rider_value=None):
     if spec.get("rider_value") is not None:
         terms = rider_value if rider_value is not None else \
             bench.tables[rider_value_key(spec["rider_value"])].frozen()
-    floor = FLOOR * bench.U if spec.get("floor") else None
-    if terms is not None or "fw" in spec or floor is not None:
+    no_refusal = bench.U if spec.get("floor") else None
+    if terms is not None or "fw" in spec or no_refusal is not None:
         pol = LP.rider_aware(pol, terms, in_reward=False, future_weight=spec.get("fw", 1.0),
-                             floor=floor)
+                             no_refusal=no_refusal)
     return pol, hooks, prices
 
 
@@ -226,9 +223,9 @@ def mover_of(bench: Bench, spec: dict, sc, du, prices):
     rcfg = RC.config_for_city(bench.rt.meta, bench.rt.cfg.utility.max_pickup_km)
     world = RC.RepositionWorld.from_scenario(sc, du.tt, rcfg)
     if kind == "demand":
-        return RC.make_policy("demand", rcfg), world
+        return LP.DemandMover(), world
     if kind == "random":
-        return RC.make_policy("random", rcfg), world
+        return LP.RandomMover(), world
     if kind == "value":
         return LP.ValueMover(margin=spec.get("margin", 0.0)), world
     if kind == "price":

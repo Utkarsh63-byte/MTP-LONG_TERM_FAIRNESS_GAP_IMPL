@@ -1,6 +1,8 @@
 """Part 6 (question drill) and Part 7 (glossary). Numbers come from the sources."""
 from __future__ import annotations
 
+from ..algorithms.new_policies import RIDER_BETA as NP_BETA
+from ..algorithms.new_policies import RIDER_KAPPA as NP_KAPPA
 from .model import (Doc, fmt_metric, g, hrs, join_and, km, money, pct, pct_sig, per_hour,
                     short_name, sig)
 
@@ -125,7 +127,8 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
          f"method maximises the total of the whole batch. In the 3 x 3 example greedy gets "
          f"{money(M['greedy_total'])} and the Hungarian method {money(M['scipy_total'])}. With "
          f"one request they agree. "
-         + join_and([short_name(name(a)) for a in ("reassign", "laf", "ours_hungarian")])
+         + join_and([short_name(name(a)) for a in ("reassign", "laf", "ours_riders",
+                                                    "ours_hungarian")])
          + " match each batch optimally; the rest pick greedily or request by request."),
         (f"Why is there a '{name('ours_hungarian')}'?",
          "FairFare picks pairs greedily inside a batch. Solving one optimal matching on "
@@ -180,6 +183,44 @@ def questions(S, E: dict) -> list[tuple[str, str]]:
          f"{fmt_metric('service_rate', nyc.value('nearest', 'service_rate'), nyc.cur)} for "
          f"{name('nearest')}, which never refuses a pair."),
     ]
+    if "ours_riders" in ch and all("ours_riders" in c.rows for c in cities):
+        rid = ch["ours_riders"]
+        r_rows = [r for st in rid["steps"] for r in st["rows"] if "rider" in r and "score" in r]
+        bonus = r_rows[0]["rider"] if r_rows else 0.0
+        qa += [
+            ("What is Gap 3?",
+             "Riders were missing from the objective. Every rule's score counts drivers only, "
+             "so a rider nobody serves costs nothing and a rule may leave riders waiting next "
+             "to free drivers. FairFare + riders adds a rider term, U x beta x (1 + kappa x w), "
+             "and never leaves a rider next to a free driver."),
+            (f"Why does {name('ours_riders')} drop the learned future value?",
+             "In the research lab the learned table was what made FairFare turn riders down: "
+             "MOMAQL updates a value only when a driver gets a trip, never while a driver "
+             "waits, so it overrates staying put and pushes many scores below zero. Without "
+             "it, and with the rider term, the rule serves more riders and earns more."),
+            ("What is the rider term, and what is U?",
+             f"U x beta x (1 + kappa x w): beta = {g(NP_BETA)}, kappa = {g(NP_KAPPA)}, w = the "
+             f"share of the 2-minute wait that has passed (0 in the offline replay, where a "
+             f"request lives one slot). U is the value of a typical trip: the mean positive "
+             f"value of FairFare's trips on the city's training week, so the test week is never "
+             f"used. In the worked example U x beta = {money(bonus)}."),
+            ("How can a rule never refuse a rider and still be optimal?",
+             "Every feasible pair keeps a positive weight: its score if that is above a tiny "
+             "floor (10^-6 x U), else a weight below the floor that is larger for a less "
+             "negative score. In an optimal matching with positive weights a rider and a "
+             "driver of a feasible pair are never both unmatched (adding the pair would raise "
+             "the total), and the floor is so small that such pairs only fill drivers nothing "
+             "better wants."),
+            (f"What did {name('ours_riders')} do in the offline weeks?",
+             " ".join(f"{c.name}: service rate "
+                      f"{fmt_metric('service_rate', c.value('ours_riders', 'service_rate'), c.cur)}"
+                      f" against "
+                      f"{fmt_metric('service_rate', c.value('ours', 'service_rate'), c.cur)} for "
+                      f"FairFare, total value "
+                      f"{pct(c.value('ours_riders', 'total_value') / c.value('ours', 'total_value') - 1, 1)}"
+                      f" higher, PT/FT ratio {ratio(c, 'ours_riders')} (FairFare "
+                      f"{ratio(c, 'ours')})." for c in cities)),
+        ]
     ref_city = next((c for c in cities if c.summary.get("research_reference")), None)
     if ref_city is not None:
         rr = ref_city.summary["research_reference"]["rows"]
@@ -288,8 +329,14 @@ def glossary(S, E: dict) -> list[tuple[str, str]]:
         ("Pay per hour (rho)", "Earned this week / hours online (o / H)."),
         ("Personas", "Ramesh, Suresh and Mohan, the three demo drivers of the live app and "
                      "the worked example."),
+        ("No refusal", "A rider and a free driver who can reach each other are never both "
+                       "left unmatched (FairFare + riders: every feasible pair keeps a "
+                       "positive matching weight)."),
         ("Profile (p)", f"Weekday or weekend times hour of day: {T['profiles']} travel-time "
                         f"profiles."),
+        ("Rider term", f"FairFare + riders' U x beta x (1 + kappa x w): what serving a rider "
+                       f"adds to every pair of that rider (beta = {g(NP_BETA)}, kappa = "
+                       f"{g(NP_KAPPA)}, w = share of the 2-minute wait passed)."),
         ("PT/FT ratio", "Part-timers' average pay per hour / full-timers'. 1.00 is equal."),
         ("Seasonal-naive forecast", "Predict each hour's demand as the same hour one week "
                                     "earlier."),

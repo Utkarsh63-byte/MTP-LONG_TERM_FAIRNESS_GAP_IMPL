@@ -4,8 +4,8 @@ import { haversineKm } from '../../api/geo';
 import { TICK_DRIVER } from '../../api/contract';
 import { fmtKmLong } from '../../lib/format';
 
-/** Rules that balance pay per hour between drivers (FairFare and its optimal-matching variant). */
-const HOURS_FAIR = new Set(['ours', 'ours_hungarian']);
+/** Rules that balance pay per hour between drivers (FairFare, FairFare + riders, optimal matching). */
+const HOURS_FAIR = new Set(['ours', 'ours_riders', 'ours_hungarian']);
 
 /**
  * The field a tap on the map sets: the drop-off by default, the pickup only
@@ -85,9 +85,10 @@ export function joinNames(names) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** The rule as riders read it: "FairFare" for the thesis rule, else the rule's full name. */
+/** The rule as riders read it: "FairFare" / "FairFare + riders" for the thesis rules, else its full name. */
 export function ruleName(session) {
   if (!session || session.algorithm === 'ours') return 'FairFare';
+  if (session.algorithm === 'ours_riders') return 'FairFare + riders';
   return session.algorithm_name || session.algorithm || 'FairFare';
 }
 

@@ -160,11 +160,13 @@ def test_city_geo(client):
 def test_algorithms(client):
     algos = client.get("/api/algorithms?city=tiny").json()
     assert all(set(a) == ALGO_KEYS for a in algos)
-    assert len(algos) == 9
+    assert len(algos) == 10
     by = {a["id"]: a for a in algos}
     assert by["ours"]["trained"] is True and by["kang"]["trained"] is True
+    assert by["ours_riders"]["trained"] is True and by["ours_riders"]["model"] is None
     bare = {a["id"]: a for a in client.get("/api/algorithms?city=bare").json()}
     assert bare["ours"]["trained"] is False and bare["greedy"]["trained"] is True
+    assert bare["ours_riders"]["trained"] is False
     assert client.get("/api/algorithms").status_code == 200
     assert client.get("/api/algorithms?city=atlantis").status_code == 404
 
@@ -198,9 +200,12 @@ def test_missing_model_is_a_conflict_and_keeps_the_session(client, app):
     r = client.post("/api/session", json={"city": "bare", "algorithm": "ours"})
     assert r.status_code == 409 and "train" in _detail(r)
     assert _engine(app) is eng and client.get("/api/session").json()["city"] == "tiny"
+    r = client.post("/api/session", json={"city": "bare", "algorithm": "ours_riders"})
+    assert r.status_code == 409 and "rider term" in _detail(r)
     s = client.post("/api/session", json={"city": "bare"}).json()
     assert s["city"] == "bare" and s["algorithm"] == "greedy"     # untrained city default
-    assert client.post("/api/session", json={"city": "tiny"}).json()["algorithm"] == "ours"
+    s = client.post("/api/session", json={"city": "tiny"}).json()   # the app's default rule
+    assert s["algorithm"] == "ours_riders" and s["algorithm_name"].startswith("FairFare + riders")
 
 
 def test_every_control_action(fresh, app):

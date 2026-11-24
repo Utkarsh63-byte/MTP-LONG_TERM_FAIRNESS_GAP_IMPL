@@ -87,6 +87,25 @@ cleaner "Choose the dispatch rule", then test in depth and explain everything.
       when the rule picks that driver); restart re-maps all three cities; screenshots
 - [x] F. Docs (CONTRACTS, README, specs), local commit
 
+## User test 4 - riders count (tests first)
+User asks: no rider refused when a driver is in reach, a rider-side algorithm, no long
+waits ("waiting not more than 2 min"), remove what was never asked for (highest-demand
+and random repositioning), implement what the research lab supports.
+- [x] Research lab E8-E10 (docs/RESEARCH_LAB.md): refusal metric, no-refusal floor,
+      rider-side learned value (no gain, not taken), wider reach (long pickups, not taken)
+- [x] `ours_riders` FairFare + riders: FairFare's fair scores, no learned future value,
+      rider term U x 0.5 x (1 + waited / patience), optimal matching, no refusals;
+      `rider_term.json` from the training week (`training --rider-term`); the app's
+      default rule; offline week equal to the lab's rule array for array
+- [x] Live engine: riders wait at most 2 minutes, the service guarantee steps in at a
+      background ride's last round, the pickup reach never grows, `Candidate.rider`
+- [x] Learn (rule + Gap 3 concept, computed), handbook (ten rules, Gap 3, drill),
+      offline results rerun (the nine other rules byte-identical), frontend (rule
+      chooser default, rider term in the score bar, mock parity, fixtures)
+- [x] Repositioning: random and highest-demand removed from the app and its offline
+      comparison (kept as lab baselines only); RL table retrained with FairFare +
+      riders; comparison rerun (net value -2.6 / -0.8 / -3.8 %, stays off by default)
+- [x] Docs (CONTRACTS, README, specs, REPOSITIONING, RESEARCH_LAB), local commit
 ## Phase 4 - finish
 - [x] Full test run: backend 260 passed (2 network tests skipped), frontend 181 passed
 - [x] One-command start (`scripts/run.sh`), README with a 5-minute demo script

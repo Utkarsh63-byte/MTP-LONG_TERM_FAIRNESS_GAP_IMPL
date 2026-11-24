@@ -10,8 +10,9 @@ of the city (the same protocol as ``fairfare.training``):
 
 Both run with travel tables built from trips before the test week only, for
 what really happens as well as for what the dispatcher believes. The
-dispatcher is the trained FairFare rule (``ours``), unchanged; it allocates,
-the repositioning agent learns where free drivers should wait.
+dispatcher is the app's default rule, FairFare + riders (``ours_riders``),
+unchanged; it allocates, the repositioning agent learns where free drivers
+should wait.
 
 Run:  ../.venv/bin/python -m fairfare.reposition.train nyc   (or chicago, bengaluru, all)
 """
@@ -33,7 +34,7 @@ from ..sim import adapter as A
 from . import core as C
 from . import sim as S
 
-DISPATCHER = "ours"
+DISPATCHER = "ours_riders"      # the app's default rule (FairFare + riders)
 TABLE = "reposition"
 
 

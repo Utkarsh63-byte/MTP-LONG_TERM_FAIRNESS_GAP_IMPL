@@ -1,0 +1,12 @@
+{
+  "U": 11.152481594652992,
+  "beta": 0.5,
+  "kappa": 1.0,
+  "floor": 1e-06,
+  "trips": 3732,
+  "definition": "mean positive trip value of FairFare (ours) on the training week, dispatcher's view",
+  "city": "nyc",
+  "unit": "money",
+  "sample_rate": 0.0029587751380065436,
+  "created": "2026-11-24T03:27:33"
+}

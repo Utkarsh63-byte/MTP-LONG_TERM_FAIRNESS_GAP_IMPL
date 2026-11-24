@@ -31,7 +31,8 @@ Keep the visual language: Uber-like phone apps, a dark control room.
    outside the area are allowed (priced to the point); pickups must be inside.
 4. **"A ride from a map-picked point never gets accepted."** Backend service
    guarantee: a rider-tab ride is never left waiting while a driver is free within
-   reach; nobody in reach -> the pickup radius grows each minute. `Session.guarantee`.
+   reach; nobody in reach -> the pickup radius grows each minute (removed in user
+   test 4: the reach never grows and a ride waits at most 2 minutes). `Session.guarantee`.
 5. **Ambiguous text** ("Drivers are matched every 30 seconds, fairly to pay per hour",
    "Offering your ride to Ramesh, Suresh and Mohan"), and anything hardcoded.
 

@@ -1,4 +1,4 @@
-"""Offline comparison of the four repositioning configurations."""
+"""Offline comparison of the repositioning configurations (no repositioning, RL)."""
 from __future__ import annotations
 
 import json
@@ -43,7 +43,8 @@ def test_every_configuration_on_every_seed(summary):
         same = {(r["requests"], r["servable"], r["driver_hours"]) for r in rows if r["seed"] == k}
         assert len(same) == 1
     out = json.loads((res / "tiny" / "repositioning.json").read_text())
-    assert out["city"] == "tiny" and len(out["runs"]) == 8
+    assert X.MODES == ("none", "rl")
+    assert out["city"] == "tiny" and len(out["runs"]) == len(X.MODES) * 2
     assert set(out["summary"]) == set(X.MODES)
     assert (res / "tiny" / "repositioning.csv").exists()
     assert out["identity_check"]["equal"] is True
@@ -65,7 +66,8 @@ def test_summary_is_mean_and_spread_over_seeds(summary):
     assert d["better_on"] == sum(x > 0 for x in d["diffs"]) or not X.HIGHER_IS_BETTER["served_pct"]
 
 
-def test_seed_zero_none_is_the_offline_fairfare_result(summary, trained, tiny_bundle_path):
+def test_seed_zero_none_is_the_offline_result_of_the_dispatcher(summary, trained,
+                                                                tiny_bundle_path):
     from ltf.metrics import compute
 
     from fairfare.algorithms import registry as R
@@ -74,7 +76,8 @@ def test_seed_zero_none_is_the_offline_fairfare_result(summary, trained, tiny_bu
     s, _ = summary
     rt = A.load_runtime("tiny", bundle_path=tiny_bundle_path, models_dir=trained,
                         personas=False)
-    pol = R.make_policy("ours", rt.cfg, rt.scenario, models_dir=trained)
+    assert X.DISPATCHER == "ours_riders"                   # the app's default rule
+    pol = R.make_policy(X.DISPATCHER, rt.cfg, rt.scenario, models_dir=trained)
     m = compute(run_replay(rt.scenario, pol, rt.dispatch_utility), rt.scenario.drivers, rt.cfg)
     row = next(r for r in s["runs"] if r["mode"] == "none" and r["seed"] == 0)
     assert row["total_value"] == pytest.approx(m.total_utility)

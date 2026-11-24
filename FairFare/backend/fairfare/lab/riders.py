@@ -26,7 +26,7 @@ typical trip, is rule B's bonus at the last chance).
 
 Ke et al. let a rider delay entering the matching to wait for a closer driver
 (rounds of seconds). Here rounds are 5 minutes and a rider is never held back
-while a free driver in reach would stay idle (the score floor of
+while a free driver in reach would stay idle (the no-refusal weights of
 ``policies.rider_aware``), so the learned value only decides who goes first
 when riders compete for the same drivers.
 """

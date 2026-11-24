@@ -34,24 +34,29 @@ describe('Home', () => {
     expect(screen.getAllByRole('link', { name: /results/i }).length).toBeGreaterThan(0);
   });
 
-  test('the rule chooser: nine rules in four families, one selected, with a card that explains it', async () => {
+  test('the rule chooser: ten rules in four families, one selected, with a card that explains it', async () => {
     renderApp(<Home />);
     const group = await screen.findByRole('radiogroup', { name: 'Dispatch rule' });
     const options = within(group).getAllByRole('radio');
-    expect(options).toHaveLength(9);
+    expect(options).toHaveLength(10);
     for (const fam of ['Used by apps', 'From papers', 'FairFare (the thesis)', 'New extensions']) {
       expect(within(group).getByText(fam)).toBeInTheDocument();
     }
     expect(options.filter((o) => o.getAttribute('aria-checked') === 'true')).toHaveLength(1);
-    const ours = within(group).getByRole('radio', { name: /FairFare \(hours-aware fairness\)/ });
+    // the session's rule, the app's default: FairFare + riders
+    const ours = within(group).getByRole('radio', { name: /FairFare \+ riders \(no refusals\)/ });
     expect(ours).toHaveAttribute('aria-checked', 'true');
     const card = screen.getByTestId('rule-detail');
-    expect(within(card).getByRole('heading', { name: 'FairFare (hours-aware fairness)' })).toBeInTheDocument();
+    expect(within(card).getByRole('heading', { name: 'FairFare + riders (no refusals)' })).toBeInTheDocument();
     expect(card).toHaveTextContent('Fair means');
-    expect(card).toHaveTextContent('equal value per hour (within and between groups) and equal busy share');
+    expect(card).toHaveTextContent('equal value per hour (within and between groups) and equal busy share, and no rider refused');
+    expect(card).toHaveTextContent('optimal matching per batch, never leaving a rider next to a free driver');
+    for (const g of ['Gap 1a', 'Gap 1b', 'Gap 2', 'Gap 3']) expect(card).toHaveTextContent(g);
+    expect(within(card).getByRole('link', { name: /how it decides/i })).toHaveAttribute('href', '/learn#algo-ours_riders');
+    fireEvent.click(within(group).getByRole('radio', { name: /FairFare \(hours-aware fairness\)/ }));
+    expect(within(card).getByRole('heading', { name: 'FairFare (hours-aware fairness)' })).toBeInTheDocument();
     expect(card).toHaveTextContent('greedy, best pair first');
-    for (const g of ['Gap 1a', 'Gap 1b', 'Gap 2']) expect(card).toHaveTextContent(g);
-    expect(within(card).getByRole('link', { name: /how it decides/i })).toHaveAttribute('href', '/learn#algo-ours');
+    expect(card).not.toHaveTextContent('Gap 3');
     // the offline week of the chosen city, from the results
     expect(await within(card).findByText('Value per hour, part-time ÷ full-time')).toBeInTheDocument();
     fireEvent.click(within(group).getByRole('radio', { name: /Nearest driver/ }));

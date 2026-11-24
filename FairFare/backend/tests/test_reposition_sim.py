@@ -40,11 +40,17 @@ def _ours(rt):
     return R.make_policy("ours", rt.cfg, rt.scenario, models_dir=rt.models_dir)
 
 
-def _run(rt, mode, seed=0, **kw):
+def _explorer(world):
+    """RL exploring with epsilon 1 on an empty table: every feasible action is as likely
+    (the training path of the RL mover; it moves often, which these tests need)."""
+    return C.make_policy("rl", world.cfg, table=C.QTable(world.space.n, world.n_actions),
+                         epsilon=1.0)
+
+
+def _run(rt, seed=0):
     world = _world(rt)
-    mover = C.make_policy(mode, world.cfg, **kw)
-    return S.run_reposition_replay(rt.scenario, _ours(rt), rt.dispatch_utility, world, mover,
-                                   seed=seed, method=mode)
+    return S.run_reposition_replay(rt.scenario, _ours(rt), rt.dispatch_utility, world,
+                                   _explorer(world), seed=seed, method="explore")
 
 
 def test_left_slots_counts_the_rest_of_each_shift():
@@ -68,7 +74,7 @@ def test_without_repositioning_it_is_the_research_replay(rt, algo):
 
 @pytest.fixture(scope="module")
 def moved(rt):
-    return _run(rt, "random", seed=3)
+    return _run(rt, seed=3)
 
 
 def test_moves_start_only_for_free_online_drivers_and_follow_the_rules(rt, moved):
@@ -124,7 +130,7 @@ def test_moves_start_only_for_free_online_drivers_and_follow_the_rules(rt, moved
 def test_a_shift_end_stops_a_move(rt):
     # only far moves and long travel times: some must still be moving when shifts end
     world = _world(rt, max_move_min=60.0, dwell_slots=0)
-    mover = C.make_policy("random", world.cfg)
+    mover = _explorer(world)
     sc = rt.scenario
     import dataclasses
     slow = dataclasses.replace(rt.world_utility.tt, tau=rt.world_utility.tt.tau * 6)
@@ -153,17 +159,13 @@ def test_idle_moving_and_busy_time_add_up(rt, moved):
 
 
 def test_same_seed_same_city_other_seed_other_moves(rt, moved):
-    again = _run(rt, "random", seed=3)
+    again = _run(rt, seed=3)
     assert again.meta["reposition"]["moves"] == moved.meta["reposition"]["moves"]
     assert np.array_equal(again.assign_drv, moved.assign_drv)
-    other = _run(rt, "random", seed=4)
+    other = _run(rt, seed=4)
     assert other.meta["reposition"]["moves"] != moved.meta["reposition"]["moves"]
 
 
-def test_demand_heuristic_runs_and_differs_from_doing_nothing(rt):
-    res = _run(rt, "demand")
-    assert res.meta["reposition"]["started"] > 0
-    assert res.meta["reposition"]["mode"] == "demand"
 
 
 # ---------------------------------------------------------------- training
@@ -192,7 +194,7 @@ def test_training_saves_a_city_table_with_its_settings(trained, rt):
     assert set(meta["refs"]) == {"trip_value", "rate_per_hour", "slot_minutes"}
     assert meta["refs"]["trip_value"] > 0
     assert C.RepositionConfig.from_dict(meta["config"]).gamma == world.cfg.gamma
-    assert len(meta["history"]) == 3 and meta["dispatcher"] == "ours"
+    assert len(meta["history"]) == 3 and meta["dispatcher"] == "ours_riders"
     assert info["states_visited"] == int((q.N.sum(axis=1) > 0).sum())
 
 

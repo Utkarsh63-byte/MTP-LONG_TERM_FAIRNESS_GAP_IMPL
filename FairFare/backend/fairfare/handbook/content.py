@@ -34,6 +34,7 @@ TITLE = "FairFare Algorithm Handbook"
 FAMILY_COLOR = {"apps": "#94A3B8", "paper": "#60A5FA", "yours": "#10B981", "new": "#A78BFA"}
 VALUE_RULES = ("nearest", "greedy_eff")
 TOTALS_RULES = ("greedy", "reassign", "laf", "brp", "kang")
+RATE_RULES = ("ours", "ours_riders", "ours_hungarian")     # fair on pay per hour + access
 WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
          9: "nine", 10: "ten", 11: "eleven", 12: "twelve"}
 
@@ -152,6 +153,16 @@ def _how_to_use(doc: Doc, S, E: dict) -> None:
                 f" under FairFare; FairFare keeps "
                 f"{pct(c.value('ours', 'total_value') / c.value('kang', 'total_value'))} of the "
                 f"old rule's total value.")
+    cities = [S.cities[c] for c in S.city_order]
+    if all("ours_riders" in c.rows and "ours" in c.rows for c in cities):
+        lines.append(
+            f"{S.algo('ours_riders')['name']} (Gap 3) serves "
+            + join_and([f"{fmt_metric('service_rate', c.value('ours_riders', 'service_rate'), c.cur)}"
+                        f" ({c.name})" for c in cities])
+            + " of requests, against "
+            + join_and([fmt_metric("service_rate", c.value("ours", "service_rate"), c.cur)
+                        for c in cities])
+            + " for FairFare, and refuses no rider a free driver can reach.")
     doc.box("Key numbers to remember", lines)
 
 
@@ -192,7 +203,7 @@ def _problem(doc: Doc, S, E: dict) -> None:
     doc.p("The base paper is Kang et al., 'Long-term Fairness in Ride-Hailing Platform' "
           "(ECML PKDD 2024). It learns a value table with multi-objective multi-agent "
           "Q-learning (MOMAQL) and calls a dispatch fair when drivers' weekly totals are equal, "
-          "that is, when the variance of the totals is small. The thesis found two gaps, and "
+          "that is, when the variance of the totals is small. The thesis found three gaps, and "
           "the first has two parts:")
     doc.bullets([
         "**Gap 1a, time-aware utility.** The paper's value ignores traffic: a trip is worth "
@@ -204,6 +215,12 @@ def _problem(doc: Doc, S, E: dict) -> None:
         "**Gap 2, a fair share of work.** Earnings can look fair while a driver sits idle for "
         "hours. FairFare adds a penalty on the variance of busy share (busy time divided by "
         "online time).",
+        "**Gap 3, riders count too.** Every objective above counts drivers only: a rider "
+        "nobody serves costs nothing, so a rule may leave riders waiting next to free "
+        "drivers. FairFare + riders adds a rider term that grows while a rider waits, drops "
+        "the learned future value (it learns only from trips, so it overrates waiting) and "
+        "never leaves a rider next to a free driver. It was chosen in FairFare's research "
+        "lab on training weeks only.",
     ])
     doc.p(f"Totals and pay per hour cannot both be equal when hours differ. If {sur['name']} "
           f"had earned {ram['name']}'s {money(ram['earned_week'])} in his "
@@ -242,7 +259,7 @@ def _problem(doc: Doc, S, E: dict) -> None:
     nobody = [c["name"] for c in sit["candidates"] if c["name"] not in by]
     doc.p(join_and(parts) + "." + (f" No rule sends {join_and(nobody)}." if nobody else ""))
     tot_val = {ch[a] for a in VALUE_RULES + TOTALS_RULES}
-    rate = {ch[a] for a in ("ours", "ours_hungarian")}
+    rate = {ch[a] for a in RATE_RULES}
     if len(tot_val) == 1 and len(rate) == 1 and tot_val != rate:
         x, y = next(iter(tot_val)), next(iter(rate))
         doc.p(f"That split is the thesis in one picture. Every rule that only chases value, or "
@@ -252,7 +269,8 @@ def _problem(doc: Doc, S, E: dict) -> None:
     if moh["idle_hours"] > 0:
         doc.p(f"Keep {moh['name']} in mind for Gap 2: he was online {hrs(moh['hours_week'])} but "
               f"idle for {hrs(moh['idle_hours'])} of them, and only FairFare's access term (also "
-              f"used by {S.algo('ours_hungarian')['name']}) notices.", style="note")
+              f"used by {join_and([S.algo(a)['name'] for a in RATE_RULES[1:]])}) notices.",
+              style="note")
 
 
 # --------------------------------------------------------------------------
@@ -500,7 +518,33 @@ def _takeaways(S, cities) -> list[str]:
                    f"{join_and([('+' if x >= 0 else '') + pct(x, 1) for x in d])} and keeps the "
                    f"ratio near 1.00 "
                    f"({join_and([fmt_metric('rate_ratio', c.value('ours_hungarian', 'rate_ratio'), c.cur) for c in cities])}).")
+    if all("ours_riders" in c.rows and "ours" in c.rows for c in cities):
+        out.append(_riders_takeaway(S, cities))
     return out
+
+
+def _signed(x: float) -> str:
+    return ("+" if x >= 0 else "") + pct(x, 1)
+
+
+def _riders_takeaway(S, cities) -> str:
+    """Gap 3 in the offline weeks: FairFare + riders against FairFare, computed."""
+    svc_o = [fmt_metric("service_rate", c.value("ours", "service_rate"), c.cur) for c in cities]
+    svc_r = [fmt_metric("service_rate", c.value("ours_riders", "service_rate"), c.cur)
+             for c in cities]
+    dv = [c.value("ours_riders", "total_value") / c.value("ours", "total_value") - 1
+          for c in cities]
+    rr = [fmt_metric("rate_ratio", c.value("ours_riders", "rate_ratio"), c.cur) for c in cities]
+    ro = [fmt_metric("rate_ratio", c.value("ours", "rate_ratio"), c.cur) for c in cities]
+    rk = [fmt_metric("rate_ratio", c.value("kang", "rate_ratio"), c.cur) for c in cities
+          if "kang" in c.rows]
+    return (f"Counting riders (Gap 3) pays. {S.algo('ours_riders')['name']} serves "
+            f"{join_and(svc_r)} of requests where FairFare serves {join_and(svc_o)} "
+            f"({join_and([c.name for c in cities])}), and its total value is "
+            f"{join_and([_signed(x) for x in dv])} against FairFare's: refused riders were "
+            f"lost trips. The price is pay fairness where trips are scarce: its PT/FT ratio is "
+            f"{join_and(rr)}, against {join_and(ro)} for FairFare"
+            + (f" and {join_and(rk)} for the old rule." if len(rk) == len(cities) else "."))
 
 
 # --------------------------------------------------------------------------
@@ -600,7 +644,19 @@ def _limitations(doc: Doc, S, E: dict) -> None:
           f"in the between-group variance (section {_reading_no(cities)}). Drivers with fewer than "
           f"{g(S.cfg.fairness.min_hours_for_rate)} hours online are left out of every "
           f"pay-per-hour statistic. A low service rate means riders waited in vain; the "
-          f"fairness numbers say nothing about riders.")
+          f"fairness numbers say nothing about riders, and "
+          f"{S.algo('ours_riders')['name']} is the one rule whose score counts them.")
+
+    if all("ours_riders" in c.rows and "ours" in c.rows for c in cities):
+        doc.h3("Serving every rider in reach costs some pay fairness")
+        parts = [f"{c.name} {fmt_metric('rate_between', c.value('ours', 'rate_between'), c.cur)}"
+                 f" -> {fmt_metric('rate_between', c.value('ours_riders', 'rate_between'), c.cur)}"
+                 for c in cities]
+        doc.p(f"{S.algo('ours_riders')['name']} never turns a rider down, and some of the trips "
+              f"FairFare turned down were the ones that widen the pay gap between groups. Its "
+              f"between-group variance against FairFare's: {join_and(parts)}. The rider weight "
+              f"beta is a platform choice (how much a served rider is worth); it was set on "
+              f"training weeks only, where service stops rising above beta = 0.5.")
 
 
 # --------------------------------------------------------------------------

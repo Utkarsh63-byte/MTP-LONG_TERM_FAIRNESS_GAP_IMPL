@@ -16,6 +16,10 @@ function counterfactualText(decision) {
 
 export const SCORE_LINE = 'Score = value − pay penalty − access penalty + future value. Value is the trip\'s worth minus the empty drive '
   + 'to the pickup; it is a dispatch score, not the driver\'s pay.';
+// FairFare + riders: no learned future value, plus the rider term (the same for every driver of a ride)
+export const SCORE_LINE_RIDERS = 'Score = value − pay penalty − access penalty + rider term. The rider term is what serving this rider '
+  + 'is worth (half a typical trip, growing to a whole one by the end of the 2-minute wait), the same for every driver; value is the '
+  + 'trip\'s worth minus the empty drive to the pickup, a dispatch score, not the driver\'s pay.';
 
 /** Why a driver was chosen: the explanation, the other rule's choice and the candidates. */
 export function DecisionView({ decision, currency = '$', theme = 'light', compact = false, maxRows }) {
@@ -23,11 +27,12 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
   const cands = decision.candidates || [];
   const rows = maxRows ? cands.slice(0, maxRows) : cands;
   const scale = scoreScale(cands);
+  const hasRider = cands.some((c) => (c.rider ?? 0) !== 0);
   const cf = counterfactualText(decision);
   const muted = dark ? 'text-white/55' : 'text-neutral-500';
   return (
     <div className={dark ? 'text-white' : 'text-neutral-900'}>
-      {!compact && <p className={`-mt-2 mb-3 text-[12px] leading-snug ${muted}`}>{SCORE_LINE}</p>}
+      {!compact && <p className={`-mt-2 mb-3 text-[12px] leading-snug ${muted}`}>{hasRider ? SCORE_LINE_RIDERS : SCORE_LINE}</p>}
       {!compact && (
         <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${dark ? 'bg-white/[0.07] text-white/80' : 'bg-neutral-100 text-neutral-700'}`}>
@@ -94,7 +99,7 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
                     <td className={`rounded-br-xl px-2 ${cell}`}>
                       <div className="flex items-center gap-2">
                         <div className="flex-1">
-                          <ScoreBar value={c.value} pay={c.pay_penalty} access={c.access_penalty} future={c.future} scale={scale} theme={theme} />
+                          <ScoreBar value={c.value} pay={c.pay_penalty} access={c.access_penalty} future={c.future} rider={c.rider ?? 0} scale={scale} theme={theme} />
                         </div>
                         <span className="w-9 shrink-0 text-right font-semibold">{fmtNumber(c.score, 1)}</span>
                       </div>
@@ -105,7 +110,7 @@ export function DecisionView({ decision, currency = '$', theme = 'light', compac
               );
             })}
           </table>
-          {!compact && <div className="mt-2 px-1"><ScoreLegend theme={theme} /></div>}
+          {!compact && <div className="mt-2 px-1"><ScoreLegend theme={theme} rider={hasRider} /></div>}
         </div>
       )}
     </div>
