@@ -446,9 +446,12 @@ Rules:
     per straight-line km at the city's speed for that hour (`dropoff_outside_km`).
 
 15. **Repositioning** (`fairfare.reposition`, docs/REPOSITIONING.md). `LiveEngine(...,
-    reposition="off")`, `.set_reposition(mode)` with mode `off | rl` (`rl` needs
-    `models_dir/reposition.npz`, trained with the app's default rule `ours_riders`; the
-    random and highest-demand baselines are gone from the app, user test 4). After each
+    reposition="off")`, `.set_reposition(mode)` with mode `off | rl | dqn` (`rl`, the
+    Q-table, needs `models_dir/reposition.npz`; `dqn`, the Double DQN, needs
+    `models_dir/reposition_dqn.pt` and `.json`, checked against the city's zones and
+    repositioning settings when the session starts and loaded with PyTorch on first
+    use; both trained with the app's default rule `ours_riders`; the random and
+    highest-demand baselines are gone from the app, user test 4). After each
     dispatch round, drivers left
     idle (online, no offer, not moving, at most once per 5 simulated minutes, 10
     minutes after arriving) choose stay or one of the 6 nearest zones. Status
@@ -565,7 +568,12 @@ Quote and Ride also carry "dropoff_outside_km"; Quote "driver_pay","driver_share
 Candidate also "pay_rate" ("rate" = value per hour) and "rider" (FairFare + riders' rider
 term, 0 for every other rule; score = value - pay_penalty - access_penalty + future + rider).
 Repositioning (rule 15): Session.reposition = RepositionInfo {"mode","modes":[{"id","name","available"}],
-"trained","model"}; Persona.reposition = {"decision_id","from_name","to_name","to_zone","km",
+"trained","model"} (modes off "Off", rl "RL: Q-table", dqn "RL: Double DQN"; trained = a learned
+model exists; model = the model behind the mode, the Q-table when off: {"kind":"qtable","episodes",
+"states_visited","states_total","pairs_visited","trained_on","created","dispatcher"} or
+{"kind":"dqn","episodes","parameters","transitions","gradient_steps","trained_on","created",
+"dispatcher","hidden"}); RepositionOption.visits is null for the Double DQN (a network has no
+visit counts); Persona.reposition = {"decision_id","from_name","to_name","to_zone","km",
 "minutes","eta_min","reason"}|null; Metrics.reposition = RepositionStats {"mode","moving","started",
 "arrived","interrupted","cancelled","decisions","stays","km","minutes","cost","idle_share",
 "idle_min_per_hour","coverage_requests","coverage_demand","avg_pickup_km"}; tick "repositions":

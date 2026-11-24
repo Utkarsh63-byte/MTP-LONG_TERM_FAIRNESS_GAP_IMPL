@@ -229,6 +229,14 @@ city's pickup reach and gives every rider at most 2 minutes to get a driver.
   (docs/REPOSITIONING.md).
 * **Not taken:** the learned rider value R (section 8, no gain) and the wider reach
   (section 9, long pickups).
+* **Double DQN repositioning (user test 5).** The lab's Double DQN (section 6, the
+  best mover here) is now an app mode next to the Q-table: the same features,
+  network and settings, written in PyTorch (`reposition/dqn.py`, tested to give the
+  lab's gradients), trained with FairFare + riders on the app's training protocol.
+  In the app's offline comparison it beats the Q-table on net value in every city
+  (+1.3 / +1.5 / +2.1 %, 3 of 3 seeds) and is the only mover with a positive net
+  effect, in Chicago (+0.7 %), as here; repositioning stays off by default
+  (docs/REPOSITIONING.md, section 6).
 
 ## 11. Honest limits
 

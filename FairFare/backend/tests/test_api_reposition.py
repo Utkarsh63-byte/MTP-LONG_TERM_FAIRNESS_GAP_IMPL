@@ -28,6 +28,7 @@ def models(tmp_path_factory, tiny_bundle_path):
     out = tmp_path_factory.mktemp("apir_models")
     training.train_city(bundle_path=tiny_bundle_path, models_dir=out, episodes=2)
     T.train_reposition(bundle_path=tiny_bundle_path, models_dir=out, episodes=2, variants=1)
+    T.train_dqn(bundle_path=tiny_bundle_path, models_dir=out, episodes=2, variants=1)
     return out
 
 
@@ -64,8 +65,14 @@ def test_session_says_the_mode_and_control_switches_it(client, app):
     s = client.post("/api/session", json={"city": "tiny"}).json()
     assert set(s) == SESSION_KEYS and set(s["reposition"]) == REPO_SESSION_KEYS
     assert s["reposition"]["mode"] == "off" and s["reposition"]["trained"] is True
+    assert [m["id"] for m in s["reposition"]["modes"]] == ["off", "rl", "dqn"]
     r = client.post("/api/session/control", json={"action": "reposition", "value": "rl"})
     assert r.status_code == 200 and r.json()["reposition"]["mode"] == "rl"
+    assert r.json()["reposition"]["model"]["kind"] == "qtable"
+    r = client.post("/api/session/control", json={"action": "reposition", "value": "dqn"})
+    assert r.status_code == 200 and r.json()["reposition"]["mode"] == "dqn"
+    assert r.json()["reposition"]["model"]["kind"] == "dqn"
+    assert r.json()["reposition"]["model"]["parameters"] == 7431
     bad = client.post("/api/session/control", json={"action": "reposition", "value": "fly"})
     assert bad.status_code == 400 and "fly" in bad.json()["detail"]
     assert client.post("/api/session/control",
@@ -86,7 +93,29 @@ def test_the_mode_survives_a_restart_and_falls_back_where_no_table_exists(client
     for bad in (3, "demand", "random"):
         r = client.post("/api/session", json={"city": "tiny", "reposition": bad})
         assert r.status_code == 400
+    # the Double DQN the same way: kept across a restart, off where it was never trained
+    s = client.post("/api/session", json={"city": "tiny", "reposition": "dqn"}).json()
+    assert s["reposition"]["mode"] == "dqn"
+    s = client.post("/api/session", json={"city": "tiny"}).json()
+    assert s["reposition"]["mode"] == "dqn"
+    s = client.post("/api/session", json={"city": "bare"}).json()
+    assert s["reposition"]["mode"] == "off"
+    assert [m["available"] for m in s["reposition"]["modes"]] == [True, False, False]
+    r = client.post("/api/session/control", json={"action": "reposition", "value": "dqn"})
+    assert r.status_code == 400 and "--model dqn" in r.json()["detail"]
+    client.post("/api/session", json={"city": "tiny"})
     client.post("/api/session/control", json={"action": "reposition", "value": "off"})
+
+
+def test_the_placeholder_while_loading_knows_which_models_exist(app):
+    st = app.state.fairfare
+    tiny, bare = st.placeholder_reposition("tiny"), st.placeholder_reposition("bare")
+    assert set(tiny) == REPO_SESSION_KEYS and set(bare) == REPO_SESSION_KEYS
+    assert [(m["id"], m["available"]) for m in tiny["modes"]] == \
+        [("off", True), ("rl", True), ("dqn", True)]
+    assert [m["available"] for m in bare["modes"]] == [True, False, False]
+    assert tiny["trained"] is True and bare["trained"] is False
+    assert [m["name"] for m in tiny["modes"]] == ["Off", "RL: Q-table", "RL: Double DQN"]
 
 
 def test_view_decisions_and_tick_over_the_socket(client, app):

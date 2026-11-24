@@ -51,6 +51,13 @@ Learning: ``Q(s,a) <- Q(s,a) + alpha [r + gamma^duration max_a' Q(s',a') - Q(s,a
 the standard update with the discount applied once per 5-minute slot elapsed
 (a one-slot step is exactly the textbook form). ``alpha = max(alpha_min,
 (1 + N(s,a))^-omega)``.
+
+Two learned modes share everything above (decision, feasible actions, reward,
+semi-MDP transitions, training weeks); only the value model differs:
+
+* ``rl``: the Q-table over the bucketed state (this module);
+* ``dqn``: a Double DQN over continuous features of the state and of every
+  option (``dqn.py``, PyTorch).
 """
 from __future__ import annotations
 
@@ -61,9 +68,10 @@ from pathlib import Path
 
 import numpy as np
 
-MODES = ("off", "rl")                         # every mode, live and offline
+MODES = ("off", "rl", "dqn")                  # every mode, live and offline
 LIVE_MODES = MODES                            # what the live app offers
-MODE_NAMES = {"off": "Off", "rl": "RL (learned)"}
+MODE_NAMES = {"off": "Off", "rl": "RL: Q-table", "dqn": "RL: Double DQN"}
+LEARNED_MODES = ("rl", "dqn")
 EPS = 1e-9
 
 
@@ -258,6 +266,11 @@ class Observation:
     gap: float
     zone: int
     buckets: tuple = field(default_factory=tuple)
+    # the unbucketed inputs of the state (the Double DQN reads these)
+    profile: int = 0        # time profile (0-23 weekday hours, 24-47 weekend hours)
+    d_rate: float = 0.0     # value-per-hour deficit (> 0: behind the fleet)
+    d_busy: float = 0.0     # busy-share deficit (> 0: behind the fleet)
+    left_slots: int = 0     # 5-minute slots left in the shift
 
 
 class RepositionWorld:
@@ -342,7 +355,64 @@ class RepositionWorld:
              hours_bucket(int(hours_left_slots) * self.slot_minutes / 60.0, cfg.hours_edges))
         return Observation(state=self.space.encode(*b), mask=mask, dests=dests, km=km,
                            minutes=minutes, cost=km * self.fare_per_km, demand=demand,
-                           opp=opp, p_match=p_match, gap=gap, zone=z, buckets=b)
+                           opp=opp, p_match=p_match, gap=gap, zone=z, buckets=b,
+                           profile=int(profile), d_rate=float(d_rate), d_busy=float(d_busy),
+                           left_slots=int(hours_left_slots))
+
+
+# --------------------------------------------------------------------------
+# features: the Double DQN's input (the research lab's design, lab/learners.py)
+# --------------------------------------------------------------------------
+FEATURES_VERSION = 1
+OPTION_FEATURES = ("feasible", "km", "minutes", "log_demand", "opportunity")
+GLOBAL_FEATURES = ("hour_sin", "hour_cos", "weekend", "log_gap", "rate_deficit",
+                   "busy_deficit", "shift_left", "p_match")
+SHIFT_CAP_SLOTS = 72                    # "hours left" saturates at 6 h
+
+
+def n_features(n_actions: int) -> int:
+    return int(n_actions) * len(OPTION_FEATURES) + len(GLOBAL_FEATURES)
+
+
+def feature_names(n_actions: int) -> list[str]:
+    return [f"{f}_{j}" for j in range(int(n_actions)) for f in OPTION_FEATURES] \
+        + list(GLOBAL_FEATURES)
+
+
+def features(obs: Observation, cfg: RepositionConfig) -> np.ndarray:
+    """Continuous features of the state and of every option (float32).
+
+    Per option (stay first, then the nearest zones): feasible, km / max move km,
+    minutes / max move minutes, log(1 + forecast requests an hour near it),
+    opportunity (capped at 3). Global: sin and cos of the hour, weekend, log of
+    the demand gap, value-per-hour and busy-share deficits (clipped to [-1, 1]),
+    shift slots left / 72 (capped at 6 h), chance of a match if staying.
+    """
+    A = len(obs.dests)
+    per = np.zeros((A, len(OPTION_FEATURES)))
+    per[:, 0] = obs.mask
+    per[:, 1] = obs.km / max(cfg.max_move_km, 1e-6)
+    per[:, 2] = obs.minutes / max(cfg.max_move_min, 1e-6)
+    per[:, 3] = np.log1p(np.maximum(obs.demand, 0.0))
+    per[:, 4] = np.minimum(obs.opp, 3.0)
+    p = int(obs.profile)
+    hour = (p % 24) / 24.0
+    glob = [math.sin(2 * math.pi * hour), math.cos(2 * math.pi * hour), float(p >= 24),
+            math.log(max(obs.gap, 1e-3)), float(np.clip(obs.d_rate, -1, 1)),
+            float(np.clip(obs.d_busy, -1, 1)),
+            min(int(obs.left_slots), SHIFT_CAP_SLOTS) / float(SHIFT_CAP_SLOTS),
+            float(obs.p_match)]
+    return np.concatenate([per.ravel(), np.asarray(glob)]).astype(np.float32)
+
+
+def features_of(obs: Observation, cfg: RepositionConfig) -> np.ndarray:
+    """``features`` computed once per observation (the policy and the learner
+    both need them for the same decision)."""
+    x = getattr(obs, "_features", None)
+    if x is None:
+        x = features(obs, cfg)
+        obs._features = x
+    return x
 
 
 # --------------------------------------------------------------------------
@@ -495,13 +565,20 @@ class RLPolicy:
 
 
 def make_policy(mode: str, cfg: RepositionConfig, table: QTable | None = None,
-                epsilon: float = 0.0):
+                epsilon: float = 0.0, network=None):
+    """``table``: the Q-table of mode ``rl``; ``network``: the ``dqn.DoubleDQN`` of
+    mode ``dqn`` (importing PyTorch only then)."""
     if mode == "off":
         return None
     if mode == "rl":
         if table is None:
             raise ValueError("RL repositioning needs a trained table")
         return RLPolicy(cfg, table, epsilon)
+    if mode == "dqn":
+        if network is None:
+            raise ValueError("Double DQN repositioning needs a trained network")
+        from .dqn import DQNPolicy
+        return DQNPolicy(cfg, network, epsilon)
     raise ValueError(f"unknown repositioning mode '{mode}'; use one of {', '.join(MODES)}")
 
 

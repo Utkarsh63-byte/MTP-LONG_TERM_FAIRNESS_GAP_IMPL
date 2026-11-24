@@ -1633,10 +1633,43 @@ class LiveEngine:
             world = RC.RepositionWorld.from_scenario(self.sc, self.du.tt, cfg)
         self._repo_cfg = cfg
         self._repo_world = world
+        # the Double DQN: its settings now (checked against this world, no PyTorch),
+        # its network on first use
+        self._repo_dqn, self._repo_dqn_meta, self._repo_dqn_why = None, None, None
+        try:
+            self._repo_dqn_meta = RS.dqn_meta(self.rt.models_dir, world)
+        except (FileNotFoundError, ValueError, OSError, KeyError, TypeError) as e:
+            self._repo_dqn_why = str(e)
+
+    def _repo_available(self, mode: str) -> bool:
+        if mode == "rl":
+            return self._repo_table is not None
+        if mode == "dqn":
+            return self._repo_dqn_meta is not None
+        return True
+
+    def _dqn_network(self):
+        """The city's trained Double DQN, loaded (with PyTorch) on first use."""
+        from ..reposition import sim as RS
+        if self._repo_dqn is not None:
+            return self._repo_dqn
+        if self._repo_dqn_meta is None:
+            why = self._repo_dqn_why or ""
+            hint = "" if why.startswith("no Double DQN") else f" ({why})"
+            raise BadRequest(f"There is no trained Double DQN for this city{hint}; train it "
+                             f"with `python -m fairfare.reposition.train <city> --model dqn`.")
+        try:
+            self._repo_dqn, _meta = RS.load_dqn(self.rt.models_dir, self._repo_world)
+        except ImportError:
+            raise BadRequest("Double DQN repositioning needs PyTorch: "
+                             "pip install -r requirements.txt") from None
+        except (FileNotFoundError, ValueError, OSError, RuntimeError, KeyError) as e:
+            raise BadRequest(f"The Double DQN of this city could not be loaded: {e}") from None
+        return self._repo_dqn
 
     def set_reposition(self, mode) -> None:
-        """Turn repositioning off or on (the learned table). Moves already under way
-        finish; new decisions follow the new mode."""
+        """Turn repositioning off or on (the learned Q-table or the Double DQN). Moves
+        already under way finish; new decisions follow the new mode."""
         from ..reposition import core as RC
         if mode not in RC.LIVE_MODES:
             raise BadRequest(f"Unknown repositioning mode {mode!r}; use one of "
@@ -1644,7 +1677,9 @@ class LiveEngine:
         if mode == "rl" and self._repo_table is None:
             raise BadRequest("There is no trained repositioning table for this city; train "
                              "it with `python -m fairfare.reposition.train <city>`.")
-        self._repo_policy = RC.make_policy(mode, self._repo_cfg, table=self._repo_table)
+        network = self._dqn_network() if mode == "dqn" else None
+        self._repo_policy = RC.make_policy(mode, self._repo_cfg, table=self._repo_table,
+                                           network=network)
         self.repo_mode = mode
 
     def _accumulate(self, dt: float) -> None:
@@ -1714,8 +1749,9 @@ class LiveEngine:
         did = self._next_repo_id
         self._next_repo_id += 1
         q = info.get("q")
-        visits = info.get("visits")
-        if q is not None and visits is None and self._repo_table is not None:
+        visits = info.get("visits")           # the Q-table's; a network has no visit counts
+        if q is not None and visits is None and self.repo_mode == "rl" \
+                and self._repo_table is not None:
             visits = [int(x) for x in self._repo_table.N[obs.state]]
         names = self.zone_names
         opts = []
@@ -1773,6 +1809,25 @@ class LiveEngine:
         mode = self.repo_mode
         moves = [j for j in range(1, len(obs.dests)) if obs.mask[j]]
         dem_here = float(obs.demand[0])
+        if mode == "dqn":
+            q = info.get("q") or []
+            fair = ""
+            if b[3] == 2:
+                fair = f"; {first_name(nm)} is behind the fleet on value per hour"
+            elif b[4] == 2:
+                fair = f"; {first_name(nm)} has had less work than the fleet for the hours online"
+            if a > 0:
+                return (f"The Double DQN sent {nm} from {here} to {there} "
+                        f"({obs.km[a]:.1f} km, {obs.minutes[a]:.0f} min): its network scores "
+                        f"the move {q[a]:.2f} against {q[0]:.2f} for staying. Forecast "
+                        f"{obs.demand[a]:.1f} requests an hour near {there} against "
+                        f"{dem_here:.1f} near {here}{fair}.")
+            if not moves:
+                return (f"The Double DQN kept {nm} in {here}: no move fits (distance, travel "
+                        f"time, shift end or the limit of moves between trips).")
+            j = max(moves, key=lambda k: q[k])
+            return (f"The Double DQN kept {nm} in {here}: staying scores {q[0]:.2f}, the best "
+                    f"move ({self.zone_names[int(obs.dests[j])]}) {q[j]:.2f}{fair}.")
         if mode == "rl":
             q = info.get("q") or []
             if info.get("reason") == "unfamiliar":
@@ -1931,22 +1986,33 @@ class LiveEngine:
         return self._repo_public(self._repo_log[did])
 
     def _repo_model(self) -> dict | None:
+        """The learned model behind the current mode (the Q-table when off)."""
+        if self.repo_mode == "dqn" and self._repo_dqn_meta:
+            m = self._repo_dqn_meta
+            return {"kind": "dqn", **{k: m.get(k) for k in (
+                "episodes", "parameters", "transitions", "gradient_steps", "trained_on",
+                "created", "dispatcher")},
+                "hidden": list((m.get("dqn") or {}).get("hidden") or [])}
         m = self._repo_meta
         if not m:
             return None
-        return {k: m.get(k) for k in ("episodes", "states_visited", "states_total",
-                                      "pairs_visited", "trained_on", "created", "dispatcher")}
+        return {"kind": "qtable", **{k: m.get(k) for k in (
+            "episodes", "states_visited", "states_total", "pairs_visited", "trained_on",
+            "created", "dispatcher")}}
+
+    def _repo_trained(self) -> bool:
+        return self._repo_table is not None or self._repo_dqn_meta is not None
 
     def reposition_info(self) -> dict:
         from ..reposition import core as RC
-        trained = self._repo_table is not None
-        return {"mode": self.repo_mode, "trained": trained, "model": self._repo_model(),
+        return {"mode": self.repo_mode, "trained": self._repo_trained(),
+                "model": self._repo_model(),
                 "modes": [{"id": m, "name": RC.MODE_NAMES[m],
-                           "available": m != "rl" or trained} for m in RC.LIVE_MODES]}
+                           "available": self._repo_available(m)} for m in RC.LIVE_MODES]}
 
     def reposition_view(self, limit: int = 40) -> dict:
         ids = [i for i in reversed(self._repo_moves) if i in self._repo_log][:int(limit)]
-        return {"mode": self.repo_mode, "trained": self._repo_table is not None,
+        return {"mode": self.repo_mode, "trained": self._repo_trained(),
                 "model": self._repo_model(), "stats": self.reposition_stats(),
                 "decisions": [self._repo_public(self._repo_log[i]) for i in ids]}
 

@@ -8,6 +8,9 @@ numpy==2.5.2
 pandas==3.0.5
 pyarrow==25.0.1
 scipy==1.18.0
+# Double DQN repositioning (training, the offline comparison and the live "Double DQN"
+# mode; CPU is enough, the network has 7,431 weights)
+torch==2.15.0
 # web backend (the versions the app was tested with)
 fastapi==0.162.7
 uvicorn==0.54.0

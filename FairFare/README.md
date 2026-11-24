@@ -137,26 +137,32 @@ matching).
 ## Repositioning (a second RL layer)
 
 The dispatcher decides who gets a ride; **repositioning** decides where a driver
-left free should wait: stay, or drive to one of the 6 nearest zones. A tabular
-Q-learning policy, one table per city, is trained offline on the training week
-and a forecast week only, then used live. In the **Control room**, *Repositioning*
-switches between Off (the default, the thesis setting) and RL; moving cars get a ring and a dashed path to their outlined destination
-zone, every move has a *why*, and the panel shows distance, cost, idle time and
-demand coverage. A ride given to a moving car interrupts the move. The dispatcher
-is unchanged; the table is trained with the default rule, FairFare + riders.
+left free should wait: stay, or drive to one of the 6 nearest zones. Two learned
+models make that decision, trained offline on the training week and a forecast
+week only, then used live: a tabular **Q-table** and a **Double DQN** (a 43-64-64-7
+neural network in PyTorch over continuous features of the state and of every
+option). In the **Control room**, *Repositioning* switches between Off (the default,
+the thesis setting), Q-table and Double DQN; moving cars get a ring and a dashed
+path to their outlined destination zone, every move has a *why* (with the score the
+model gave every option), and the panel shows distance, cost, idle time and demand
+coverage. A ride given to a moving car interrupts the move. The dispatcher is
+unchanged; both models are trained with the default rule, FairFare + riders.
 
 ```sh
 cd FairFare/backend
-../.venv/bin/python -m fairfare.reposition.train all                  # about 11 min
-../.venv/bin/python -m fairfare.reposition.experiments all --seeds 3  # about 1 min
+../.venv/bin/python -m fairfare.reposition.train all                  # both models, about 33 min
+../.venv/bin/python -m fairfare.reposition.train all --model dqn      # the Double DQN only, about 23 min
+../.venv/bin/python -m fairfare.reposition.experiments all --seeds 3  # about 3 min
 ```
 
-Offline (test week, 3 seeds, dispatcher FairFare + riders), RL against no
-repositioning: served +0.2 / +0.5 / -0.04 points (New York / Chicago / Bengaluru),
-less idle time on every seed, total value +1.2 % / +5.7 % / -0.7 %, but **net value
-lower in every city** (-2.6 % / -0.8 % / -3.8 %) once the empty kilometres are paid
-for. With riders counted in dispatch there is little left for repositioning to fix,
-so it stays off by default. Formulation, all tables and limitations:
+Offline (test week, 3 seeds, dispatcher FairFare + riders, New York / Chicago /
+Bengaluru): the **Double DQN beats the Q-table on net value in every city** (+1.3 /
++1.5 / +2.1 %, 3 of 3 seeds each) and drives 29 to 52 % fewer empty kilometres.
+Against no repositioning, only the Double DQN in Chicago raises net value (+0.7 %,
+3 of 3 seeds); elsewhere the empty kilometres cost more than they add (Double DQN
+-1.3 % in New York and -1.7 % in Bengaluru; Q-table -2.6 / -0.8 / -3.8 %). With
+riders counted in dispatch there is little left for repositioning to fix, so it
+stays off by default. Formulation, all tables and limitations:
 [docs/REPOSITIONING.md](docs/REPOSITIONING.md).
 
 ## Algorithm handbook

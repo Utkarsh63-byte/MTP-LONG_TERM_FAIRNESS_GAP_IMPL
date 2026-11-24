@@ -19,7 +19,9 @@ export const SHAPES = {
     't', 'clock', 'sim_iso', 'currency', 'traffic', 'surge', 'persona_ids',
     'demo_start_t', 'n_drivers', 'dispatch_interval_s', 'offer_timeout_s',
     'suggested_pickup', 'driver_share', 'timezone', 'local_start', 'data_window', 'reposition'],
-  // Session.reposition: the repositioning layer (where free drivers wait). mode off | rl
+  // Session.reposition: the repositioning layer (where free drivers wait). mode off | rl | dqn
+  // (rl: the learned Q-table, dqn: the Double DQN); model: the learned model behind the mode,
+  // {kind: 'qtable', episodes, states_visited, ...} or {kind: 'dqn', episodes, parameters, ...}
   RepositionInfo: ['mode', 'modes', 'trained', 'model'],
   RepositionMode: ['id', 'name', 'available'],
   Search: ['query', 'city', 'results', 'online'],
@@ -115,7 +117,9 @@ export const PERSONA_STATUSES = ['offline', 'idle', 'offered', 'to_pickup', 'on_
 export const EVENT_KINDS = ['requested', 'assigned', 'offer', 'accepted', 'declined', 'picked_up',
   'completed', 'expired', 'cancelled', 'reposition', 'reposition_arrived', 'reposition_stopped'];
 export const REPOSITION_EVENTS = ['reposition', 'reposition_arrived', 'reposition_stopped'];
-export const REPOSITION_MODES = ['off', 'rl'];
+export const REPOSITION_MODES = ['off', 'rl', 'dqn'];
+// what the server calls each mode (fairfare.reposition.core.MODE_NAMES)
+export const REPOSITION_MODE_NAMES = { off: 'Off', rl: 'RL: Q-table', dqn: 'RL: Double DQN' };
 export const STORIES = ['ramesh-or-suresh', 'rush-hour', 'mohan-waiting'];
 export const CONTROL_ACTIONS = ['play', 'pause', 'speed', 'algorithm', 'traffic', 'surge', 'reposition'];
 export const FAMILY_ORDER = ['apps', 'paper', 'yours', 'new'];

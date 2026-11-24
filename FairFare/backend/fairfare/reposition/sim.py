@@ -22,6 +22,9 @@ Movement rules (the live engine follows the same ones):
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 
 from . import core as C
@@ -50,23 +53,60 @@ def reward_refs(res, drivers, min_hours: float, slot_minutes: float) -> C.Reward
                         slot_minutes=float(slot_minutes))
 
 
+TABLE_STEM = "reposition"            # the Q-table: reposition.npz + reposition.json
+DQN_STEM = "reposition_dqn"          # the Double DQN: reposition_dqn.pt + reposition_dqn.json
+
+
 def load_table(models_dir, world: C.RepositionWorld):
-    from pathlib import Path
-    q, nb, meta = C.QTable.load(Path(models_dir) / "reposition", n_states=world.space.n,
+    q, nb, meta = C.QTable.load(Path(models_dir) / TABLE_STEM, n_states=world.space.n,
                                 n_actions=world.n_actions)
     if nb.shape != world.neighbours.shape or not np.array_equal(nb, world.neighbours):
         raise ValueError("the repositioning table was trained with other neighbour zones")
     return q, meta
 
 
+def dqn_meta(models_dir, world: C.RepositionWorld) -> dict:
+    """The trained Double DQN's settings (``reposition_dqn.json``), checked against
+    ``world``: options, features, neighbour zones and repositioning settings must be
+    the ones it was trained with. Reads no weights (no PyTorch needed)."""
+    stem = Path(models_dir) / DQN_STEM
+    weights, doc = stem.with_suffix(".pt"), stem.with_suffix(".json")
+    if not weights.exists() or not doc.exists():
+        raise FileNotFoundError(f"no Double DQN at {weights}")
+    meta = json.loads(doc.read_text())
+    if int(meta.get("n_actions", -1)) != world.n_actions \
+            or int(meta.get("n_features", -1)) != C.n_features(world.n_actions):
+        raise ValueError(f"{weights} has {meta.get('n_actions')} options and "
+                         f"{meta.get('n_features')} features, expected {world.n_actions} and "
+                         f"{C.n_features(world.n_actions)}")
+    if int(meta.get("features_version", -1)) != C.FEATURES_VERSION:
+        raise ValueError(f"{weights} was trained on other features; retrain it")
+    nb = np.asarray(meta.get("neighbours"), np.int64)
+    if nb.shape != world.neighbours.shape or not np.array_equal(nb, world.neighbours):
+        raise ValueError("the Double DQN was trained with other neighbour zones")
+    if meta.get("config") != world.cfg.to_dict():
+        raise ValueError("the Double DQN was trained with other repositioning settings; "
+                         "retrain it")
+    return meta
+
+
+def load_dqn(models_dir, world: C.RepositionWorld):
+    """(network, meta) of the city's trained Double DQN (imports PyTorch)."""
+    meta = dqn_meta(models_dir, world)
+    from .dqn import DoubleDQN
+    return DoubleDQN.load(Path(models_dir) / DQN_STEM, meta), meta
+
+
 def run_reposition_replay(scenario, policy, dispatch_utility=None, world=None, mover=None, *,
-                          refs: C.RewardRefs | None = None, learn: C.QTable | None = None,
+                          refs: C.RewardRefs | None = None, learn=None,
                           seed: int = 0, method: str = ""):
     """The research replay plus repositioning (see the module docstring).
 
     ``mover``: a policy from ``core.make_policy`` (None = no repositioning).
-    ``learn``: a Q-table to update online (needs ``refs``); the mover is then
-    usually an epsilon-greedy ``RLPolicy`` on the same table.
+    ``learn``: a model to update online (needs ``refs``): a ``core.QTable``, or a
+    learner with ``add_transition(obs, action, reward, next_obs, duration, cfg)``
+    such as ``dqn.DoubleDQN``; the mover is then usually an epsilon-greedy policy
+    on the same model. Both get the same transitions and rewards.
     ``res.meta["reposition"]`` holds every move and the totals.
     """
     from ltf.sim.env import EpisodeResult, SlotContext
@@ -113,6 +153,8 @@ def run_reposition_replay(scenario, policy, dispatch_utility=None, world=None, m
     slot_h = tl.slot_hours
 
     # open learning transitions, one per driver
+    deep = learn is not None and not isinstance(learn, C.QTable)   # learns from observations
+    tr_obs: list = [None] * n
     tr_open = np.zeros(n, bool)
     tr_state = np.zeros(n, np.int64)
     tr_action = np.zeros(n, np.int64)
@@ -126,7 +168,9 @@ def run_reposition_replay(scenario, policy, dispatch_utility=None, world=None, m
     tr_dr = np.zeros(n)
     tr_db = np.zeros(n)
 
-    def close(v, t, s_next=None, mask_next=None, phi_end=None):
+    def close(v, t, nxt=None):
+        """End driver v's open transition at slot t; ``nxt`` = the observation of its
+        next decision (None: the shift or the week ended, no bootstrap)."""
         if learn is None or not tr_open[v]:
             return
         tr = C.Transition(state=int(tr_state[v]), action=int(tr_action[v]), t0=float(tr_t0[v]),
@@ -136,8 +180,13 @@ def run_reposition_replay(scenario, policy, dispatch_utility=None, world=None, m
                           d_rate=float(tr_dr[v]), d_busy=float(tr_db[v]),
                           phi_start=float(tr_p[v]))
         dur = max(1, int(t - tr_t0[v]))
-        r = C.reward_parts(tr, dur, phi_end, refs, cfg)["total"]
-        learn.update(tr.state, tr.action, r, s_next, mask_next, dur, cfg)
+        r = C.reward_parts(tr, dur, None if nxt is None else nxt.p_match, refs, cfg)["total"]
+        if deep:
+            learn.add_transition(tr_obs[v], tr.action, r, nxt, dur, cfg)
+            tr_obs[v] = None
+        else:
+            learn.update(tr.state, tr.action, r, None if nxt is None else nxt.state,
+                         None if nxt is None else nxt.mask, dur, cfg)
         stats["updates"] += 1
         stats["reward_sum"] += r
         tr_open[v] = False
@@ -285,7 +334,7 @@ def run_reposition_replay(scenario, policy, dispatch_utility=None, world=None, m
                                         last_from=int(last_from[v]),
                                         moves_in_spell=int(spell[v]), lam_hour=lam,
                                         opp_all=opp_all, demand_all=dem_all)
-                    close(v, t, obs.state, obs.mask, obs.p_match)
+                    close(v, t, obs)
                     a, _info = mover.choose(obs, rng)
                     stats["decisions"] += 1
                     if a > 0:
@@ -309,6 +358,8 @@ def run_reposition_replay(scenario, policy, dispatch_utility=None, world=None, m
                         next_ok[v] = t + 1
                     if learn is not None:
                         tr_open[v] = True
+                        if deep:
+                            tr_obs[v] = obs
                         tr_state[v], tr_action[v], tr_t0[v] = obs.state, a, t
                         tr_value[v] = tr_busy[v] = tr_idle[v] = 0
                         tr_mmin[v] = tr_cost[v] = 0.0

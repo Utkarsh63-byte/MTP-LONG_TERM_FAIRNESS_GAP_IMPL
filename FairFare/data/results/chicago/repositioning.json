@@ -1,14 +1,16 @@
 {
  "city": "chicago",
- "created": "2026-11-24T03:58:24",
+ "created": "2026-11-24T14:26:06",
  "seeds": 3,
  "modes": [
   "none",
-  "rl"
+  "rl",
+  "dqn"
  ],
  "labels": {
   "none": "FairFare + riders, no repositioning",
-  "rl": "FairFare + riders + RL repositioning"
+  "rl": "FairFare + riders + RL repositioning (Q-table)",
+  "dqn": "FairFare + riders + RL repositioning (Double DQN)"
  },
  "runs": [
   {
@@ -40,7 +42,7 @@
    "idle_drivers": 1,
    "coverage_pct": 97.65561843168958,
    "driver_hours": 7953.916666666666,
-   "seconds": 0.41
+   "seconds": 0.42
   },
   {
    "mode": "rl",
@@ -71,7 +73,38 @@
    "idle_drivers": 1,
    "coverage_pct": 98.2349770951226,
    "driver_hours": 7953.916666666666,
-   "seconds": 2.62
+   "seconds": 2.68
+  },
+  {
+   "mode": "dqn",
+   "seed": 0,
+   "requests": 7422,
+   "servable": 7422,
+   "served": 7213,
+   "served_pct": 97.18404742656966,
+   "avg_wait_min": 7.1739210064064425,
+   "pickup_km": 2.137954315513839,
+   "idle_hours_per_driver": 26.60375,
+   "idle_share": 0.6689471643948998,
+   "reposition_km": 909.7593970482732,
+   "reposition_hours": 40.25304417908192,
+   "reposition_cost": 3261.3054865386493,
+   "moves": 363,
+   "arrived": 255,
+   "interrupted": 108,
+   "cancelled": 0,
+   "total_value": 105506.00502467155,
+   "net_value": 102244.6995381329,
+   "rate_ratio": 1.0172017717630624,
+   "rate_between": 0.006805835722125557,
+   "rate_var": 14.375786500938544,
+   "gini_rate": 0.15100448948293768,
+   "util_var": 0.004775450667094683,
+   "util_adj_var": 0.08146437290479198,
+   "idle_drivers": 1,
+   "coverage_pct": 98.11371597952035,
+   "driver_hours": 7953.916666666666,
+   "seconds": 5.23
   },
   {
    "mode": "none",
@@ -102,7 +135,7 @@
    "idle_drivers": 1,
    "coverage_pct": 97.81729991915925,
    "driver_hours": 7953.916666666666,
-   "seconds": 0.41
+   "seconds": 0.42
   },
   {
    "mode": "rl",
@@ -133,7 +166,38 @@
    "idle_drivers": 1,
    "coverage_pct": 98.2349770951226,
    "driver_hours": 7953.916666666666,
-   "seconds": 2.66
+   "seconds": 2.68
+  },
+  {
+   "mode": "dqn",
+   "seed": 1,
+   "requests": 7422,
+   "servable": 7422,
+   "served": 7227,
+   "served_pct": 97.37267582861762,
+   "avg_wait_min": 7.101379042759103,
+   "pickup_km": 2.1372721403882564,
+   "idle_hours_per_driver": 26.62583333333333,
+   "idle_share": 0.669502446383857,
+   "reposition_km": 839.9175638417508,
+   "reposition_hours": 37.48074412345886,
+   "reposition_cost": 3010.936482859908,
+   "moves": 349,
+   "arrived": 227,
+   "interrupted": 122,
+   "cancelled": 0,
+   "total_value": 105981.46947550774,
+   "net_value": 102970.53299264783,
+   "rate_ratio": 1.0428533014456771,
+   "rate_between": 0.044866965033850716,
+   "rate_var": 22.111320444159947,
+   "gini_rate": 0.1616237220156361,
+   "util_var": 0.004786341507859387,
+   "util_adj_var": 0.09094490486443409,
+   "idle_drivers": 1,
+   "coverage_pct": 98.15413635138776,
+   "driver_hours": 7953.916666666666,
+   "seconds": 5.23
   },
   {
    "mode": "none",
@@ -164,7 +228,7 @@
    "idle_drivers": 1,
    "coverage_pct": 97.74993263271355,
    "driver_hours": 7953.916666666666,
-   "seconds": 0.57
+   "seconds": 0.42
   },
   {
    "mode": "rl",
@@ -195,7 +259,38 @@
    "idle_drivers": 1,
    "coverage_pct": 98.15413635138776,
    "driver_hours": 7953.916666666666,
-   "seconds": 2.69
+   "seconds": 2.7
+  },
+  {
+   "mode": "dqn",
+   "seed": 2,
+   "requests": 7422,
+   "servable": 7422,
+   "served": 7219,
+   "served_pct": 97.2648881703045,
+   "avg_wait_min": 7.086479268207463,
+   "pickup_km": 2.1101102182319873,
+   "idle_hours_per_driver": 26.655416666666664,
+   "idle_share": 0.6702463147086865,
+   "reposition_km": 983.2170239391703,
+   "reposition_hours": 43.99868757128716,
+   "reposition_cost": 3524.6363874171375,
+   "moves": 392,
+   "arrived": 253,
+   "interrupted": 139,
+   "cancelled": 0,
+   "total_value": 105700.15309858322,
+   "net_value": 102175.51671116608,
+   "rate_ratio": 1.0671064198091067,
+   "rate_between": 0.10506665527343641,
+   "rate_var": 20.8046494465928,
+   "gini_rate": 0.15808564984269266,
+   "util_var": 0.005119904908767895,
+   "util_adj_var": 0.0979754568830883,
+   "idle_drivers": 1,
+   "coverage_pct": 98.12718943680949,
+   "driver_hours": 7953.916666666666,
+   "seconds": 5.23
   }
  ],
  "summary": {
@@ -331,8 +426,8 @@
     "n": 3
    },
    "seconds": {
-    "mean": 0.4633333333333333,
-    "std": 0.0923760430703401,
+    "mean": 0.42,
+    "std": 0.0,
     "n": 3
    }
   },
@@ -468,8 +563,145 @@
     "n": 3
    },
    "seconds": {
-    "mean": 2.6566666666666667,
-    "std": 0.03511884584284239,
+    "mean": 2.686666666666667,
+    "std": 0.011547005383792526,
+    "n": 3
+   }
+  },
+  "dqn": {
+   "requests": {
+    "mean": 7422.0,
+    "std": 0.0,
+    "n": 3
+   },
+   "servable": {
+    "mean": 7422.0,
+    "std": 0.0,
+    "n": 3
+   },
+   "served": {
+    "mean": 7219.666666666667,
+    "std": 7.023769168568493,
+    "n": 3
+   },
+   "served_pct": {
+    "mean": 97.27387047516392,
+    "std": 0.09463445390148266,
+    "n": 3
+   },
+   "avg_wait_min": {
+    "mean": 7.120593105791002,
+    "std": 0.0467803330306667,
+    "n": 3
+   },
+   "pickup_km": {
+    "mean": 2.128445558044694,
+    "std": 0.015882533024082456,
+    "n": 3
+   },
+   "idle_hours_per_driver": {
+    "mean": 26.62833333333333,
+    "std": 0.02592390038383514,
+    "n": 3
+   },
+   "idle_share": {
+    "mean": 0.6695653084958143,
+    "std": 0.0006518524513207117,
+    "n": 3
+   },
+   "reposition_km": {
+    "mean": 910.9646616097315,
+    "std": 71.65733258397432,
+    "n": 3
+   },
+   "reposition_hours": {
+    "mean": 40.57749195794264,
+    "std": 3.271061978651229,
+    "n": 3
+   },
+   "reposition_cost": {
+    "mean": 3265.6261189385646,
+    "std": 256.8772058470312,
+    "n": 3
+   },
+   "moves": {
+    "mean": 368.0,
+    "std": 21.93171219946131,
+    "n": 3
+   },
+   "arrived": {
+    "mean": 245.0,
+    "std": 15.620499351813308,
+    "n": 3
+   },
+   "interrupted": {
+    "mean": 123.0,
+    "std": 15.524174696260024,
+    "n": 3
+   },
+   "cancelled": {
+    "mean": 0.0,
+    "std": 0.0,
+    "n": 3
+   },
+   "total_value": {
+    "mean": 105729.20919958751,
+    "std": 239.06025131003324,
+    "n": 3
+   },
+   "net_value": {
+    "mean": 102463.58308064892,
+    "std": 440.39212736326505,
+    "n": 3
+   },
+   "rate_ratio": {
+    "mean": 1.0423871643392821,
+    "std": 0.02495558929381067,
+    "n": 3
+   },
+   "rate_between": {
+    "mean": 0.05224648534313756,
+    "std": 0.049544325151526694,
+    "n": 3
+   },
+   "rate_var": {
+    "mean": 19.097252130563763,
+    "std": 4.140775959016618,
+    "n": 3
+   },
+   "gini_rate": {
+    "mean": 0.15690462044708883,
+    "std": 0.005407231058577062,
+    "n": 3
+   },
+   "util_var": {
+    "mean": 0.004893899027907322,
+    "std": 0.00019580256954599264,
+    "n": 3
+   },
+   "util_adj_var": {
+    "mean": 0.0901282448841048,
+    "std": 0.008285781416208848,
+    "n": 3
+   },
+   "idle_drivers": {
+    "mean": 1.0,
+    "std": 0.0,
+    "n": 3
+   },
+   "coverage_pct": {
+    "mean": 98.1316805892392,
+    "std": 0.02058104596674239,
+    "n": 3
+   },
+   "driver_hours": {
+    "mean": 7953.916666666667,
+    "std": 1.1138989715542165e-12,
+    "n": 3
+   },
+   "seconds": {
+    "mean": 5.23,
+    "std": 0.0,
     "n": 3
    }
   }
@@ -576,6 +808,210 @@
     "better_on": 3,
     "seeds": 3
    }
+  },
+  "dqn": {
+   "served_pct": {
+    "diffs": [
+     0.29641606036109636,
+     0.22904877391538037,
+     0.21557531662624285
+    ],
+    "mean": 0.24701338363423986,
+    "better_on": 3,
+    "seeds": 3
+   },
+   "avg_wait_min": {
+    "diffs": [
+     -0.08344294466217139,
+     -0.09205784033530406,
+     -0.15053662642260068
+    ],
+    "mean": -0.10867913714002538,
+    "better_on": 3,
+    "seeds": 3
+   },
+   "pickup_km": {
+    "diffs": [
+     -0.0476743627706,
+     -0.04691637142646421,
+     -0.07552524042481501
+    ],
+    "mean": -0.05670532487395974,
+    "better_on": 3,
+    "seeds": 3
+   },
+   "idle_hours_per_driver": {
+    "diffs": [
+     -0.289166666666663,
+     -0.2875000000000014,
+     -0.30916666666666615
+    ],
+    "mean": -0.29527777777777686,
+    "better_on": 3,
+    "seeds": 3
+   },
+   "reposition_cost": {
+    "diffs": [
+     3261.3054865386493,
+     3010.936482859908,
+     3524.6363874171375
+    ],
+    "mean": 3265.6261189385646,
+    "better_on": 0,
+    "seeds": 3
+   },
+   "total_value": {
+    "diffs": [
+     4218.660164356232,
+     3354.9706954956055,
+     4434.357944011688
+    ],
+    "mean": 4002.6629346211753,
+    "better_on": 3,
+    "seeds": 3
+   },
+   "net_value": {
+    "diffs": [
+     957.3546778175805,
+     344.0342126356991,
+     909.7215565945517
+    ],
+    "mean": 737.0368156826104,
+    "better_on": 3,
+    "seeds": 3
+   },
+   "rate_ratio": {
+    "diffs": [
+     -0.006323823142527107,
+     0.005417364016144122,
+     0.00747380738843284
+    ],
+    "mean": 0.0021891160873499516,
+    "better_on": 1,
+    "seeds": 3
+   },
+   "rate_between": {
+    "diffs": [
+     -0.007585876116017885,
+     0.011438219143639218,
+     0.0289186268051409
+    ],
+    "mean": 0.010923656610920743,
+    "better_on": 1,
+    "seeds": 3
+   },
+   "util_var": {
+    "diffs": [
+     -0.0011610467343465287,
+     -7.359716133849975e-05,
+     -1.972657098990322e-05
+    ],
+    "mean": -0.00041812348889164386,
+    "better_on": 3,
+    "seeds": 3
+   }
+  }
+ },
+ "dqn_vs_rl": {
+  "served_pct": {
+   "diffs": [
+    -0.3503098895176464,
+    -0.14820803018055528,
+    -0.22904877391538037
+   ],
+   "mean": -0.24252223120452734,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "avg_wait_min": {
+   "diffs": [
+    0.08185102325343419,
+    0.09010112928007352,
+    0.034297057407660425
+   ],
+   "mean": 0.06874973664705604,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "pickup_km": {
+   "diffs": [
+    0.02551576210763784,
+    0.02846693969434,
+    0.006109228128524435
+   ],
+   "mean": 0.020030643310167424,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "idle_hours_per_driver": {
+   "diffs": [
+    0.278333333333336,
+    0.34541666666666515,
+    0.2729166666666636
+   ],
+   "mean": 0.29888888888888826,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "reposition_cost": {
+   "diffs": [
+    -3228.591922942639,
+    -3676.5844881491776,
+    -3003.4167246555044
+   ],
+   "mean": -3302.86437858244,
+   "better_on": 3,
+   "seeds": 3
+  },
+  "total_value": {
+   "diffs": [
+    -1963.6437547206879,
+    -1768.3551187515259,
+    -1514.9522578716278
+   ],
+   "mean": -1748.9837104479473,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "net_value": {
+   "diffs": [
+    1264.9481682219484,
+    1908.2293693976535,
+    1488.464466783873
+   ],
+   "mean": 1553.8806681344915,
+   "better_on": 3,
+   "seeds": 3
+  },
+  "rate_ratio": {
+   "diffs": [
+    0.017828227151721054,
+    0.011257257828927392,
+    0.014595166588171393
+   ],
+   "mean": 0.014560217189606614,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "rate_between": {
+   "diffs": [
+    0.004051227791805439,
+    0.020334646851782053,
+    0.040271810171395764
+   ],
+   "mean": 0.021552561604994417,
+   "better_on": 0,
+   "seeds": 3
+  },
+  "util_var": {
+   "diffs": [
+    -0.000746487268744437,
+    0.00015742991712738765,
+    0.00010886251744925655
+   ],
+   "mean": -0.0001600649447225976,
+   "better_on": 1,
+   "seeds": 3
   }
  },
  "skipped": {},
@@ -585,17 +1021,71 @@
  },
  "notes": [
   "Test week 2019-03-25 to 2019-03-31, 200 drivers, seeds 0..2; seed 0 is the offline Results week, other seeds re-sample its requests at the same rate.",
-  "Dispatcher in every run: FairFare + riders (no refusals) (ours_riders), the app's default rule and the one the RL table was trained with.",
+  "Dispatcher in every run: FairFare + riders (no refusals) (ours_riders), the app's default rule and the one both repositioning models were trained with.",
   "Dispatcher and repositioning decide on travel tables from trips before the test week; the forecast is seasonal naive (1-2 weeks earlier). What happens uses tables from every trip.",
   "Average wait = travel minutes from the driver to the pickup at assignment (requests are served in the 5-minute slot they arrive in, as in the research environment).",
   "Repositioning cost = km driven empty to reposition x the city's value per km (the research price of an empty kilometre); net value = total value - that cost.",
-  "RL table: 40 episodes on the training week and a seasonal-naive forecast week (44059 of 74844 states visited)."
+  "RL table: 40 episodes on the training week and a seasonal-naive forecast week (44059 of 74844 states visited).",
+  "Double DQN: 40 episodes on the same weeks (4488811 transitions, 280426 gradient steps, 7431 weights)."
  ],
  "table": {
   "episodes": 40,
   "states_visited": 44059,
   "states_total": 74844,
   "created": "2026-11-24T03:54:32",
+  "config": {
+   "n_neighbours": 6,
+   "max_move_km": 8.0,
+   "max_move_min": 20.0,
+   "max_moves_per_spell": 3,
+   "dwell_slots": 2,
+   "gap_edges": [
+    1.25,
+    2.0
+   ],
+   "deficit_edge": 0.15,
+   "hours_edges": [
+    1.0,
+    3.0
+   ],
+   "kernel_km": null,
+   "forecast_weeks": 2,
+   "w_trip": 1.0,
+   "w_fair": 0.5,
+   "w_idle": 1.0,
+   "w_time": 1.0,
+   "w_dist": 1.0,
+   "w_opp": 0.5,
+   "w_shape": 1.0,
+   "gamma": 0.9,
+   "alpha_omega": 0.7,
+   "alpha_min": 0.05,
+   "epsilon_start": 0.4,
+   "epsilon_end": 0.05,
+   "episodes": 40,
+   "seed": 20260812,
+   "min_visits": 5
+  }
+ },
+ "network": {
+  "episodes": 40,
+  "transitions": 4488811,
+  "gradient_steps": 280426,
+  "parameters": 7431,
+  "dqn": {
+   "hidden": [
+    64,
+    64
+   ],
+   "lr": 0.001,
+   "buffer": 200000,
+   "batch": 128,
+   "train_every": 16,
+   "target_every": 1000,
+   "huber": 1.0,
+   "warmup": 2000
+  },
+  "created": "2026-11-24T14:22:29",
   "config": {
    "n_neighbours": 6,
    "max_move_km": 8.0,

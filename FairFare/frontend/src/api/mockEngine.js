@@ -11,6 +11,7 @@ import {
   MAX_DROPOFF_OUT_KM, MOCK_CITY_META, ZONE_LIST, PLACE_LIST, zoneOf, randomPointInZone, serviceArea, ZONE_BY_NAME,
 } from './mockCity';
 import { ALGO_BY_ID, PROFILE, scoreCandidates, explainChoice, noRefusal, ruleKind, ruleLabel } from './mockRules';
+import { REPOSITION_MODES, REPOSITION_MODE_NAMES } from './contract';
 import { fmtHours, fmtKm, fmtMoney, fmtRate, firstName } from '../lib/format';
 
 export const DAY = 86400;
@@ -1065,22 +1066,21 @@ export class MockEngine {
   }
 
   // ------------------------------------------------------------ repositioning
-  // Demo mode has no learned table and moves no cars: the mode can be switched and
+  // Demo mode has no learned model and moves no cars: the mode can be switched and
   // every shape is there, but repositioning itself runs only on the live server.
   repositionInfo() {
     return {
       mode: this.repoMode ?? 'off', trained: false, model: null,
-      modes: [['off', 'Off'], ['rl', 'RL (learned)']]
-        .map(([id, name]) => ({ id, name, available: id !== 'rl' })),
+      modes: REPOSITION_MODES.map((id) => ({ id, name: REPOSITION_MODE_NAMES[id], available: id === 'off' })),
     };
   }
 
   setReposition(mode) {
-    if (!['off', 'rl'].includes(mode)) {
+    if (!REPOSITION_MODES.includes(mode)) {
       throw Object.assign(new Error(`Unknown repositioning mode '${mode}'.`), { status: 400 });
     }
-    if (mode === 'rl') {
-      throw Object.assign(new Error('Demo mode has no trained repositioning table; start the FairFare server.'), { status: 400 });
+    if (mode !== 'off') {
+      throw Object.assign(new Error('Demo mode has no trained repositioning model; start the FairFare server.'), { status: 400 });
     }
     this.repoMode = mode;
   }

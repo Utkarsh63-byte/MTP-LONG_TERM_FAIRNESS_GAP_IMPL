@@ -2,9 +2,10 @@
 
 1. none    the dispatcher without repositioning (exactly its offline result)
 2. rl      the trained repositioning Q-table (greedy)
+3. dqn     the trained Double DQN (greedy)
 
 The dispatcher is the app's default rule, FairFare + riders (``ours_riders``),
-the one the table is trained with. Every configuration of a seed runs on the
+the one both models are trained with. Every configuration of a seed runs on the
 same test-week scenario (same fleet, same requests) with the leak-free protocol:
 dispatcher and repositioning decide on travel tables built before the test
 week; what happens uses the tables of every trip. Seed 0 is the canonical
@@ -33,10 +34,12 @@ from . import core as C
 from . import sim as S
 from .train import DISPATCHER
 
-MODES = ("none", "rl")
+MODES = ("none", "rl", "dqn")
 _RULE = registry.get_spec(DISPATCHER).name.split(" (")[0]     # "FairFare + riders"
-MODE_LABELS = {"none": f"{_RULE}, no repositioning", "rl": f"{_RULE} + RL repositioning"}
-CORE_MODE = {"none": "off", "rl": "rl"}
+MODE_LABELS = {"none": f"{_RULE}, no repositioning",
+               "rl": f"{_RULE} + RL repositioning (Q-table)",
+               "dqn": f"{_RULE} + RL repositioning (Double DQN)"}
+CORE_MODE = {"none": "off", "rl": "rl", "dqn": "dqn"}
 RUN_KEYS = ["mode", "seed", "requests", "servable", "served", "served_pct", "avg_wait_min",
             "pickup_km", "idle_hours_per_driver", "idle_share", "reposition_km",
             "reposition_hours", "reposition_cost", "moves", "arrived", "interrupted",
@@ -95,9 +98,29 @@ def test_scenarios(bundle, rt, seeds: int):
     return out
 
 
+def paired_against(runs: list, mode: str, base_mode: str) -> dict:
+    """Per metric: seed-by-seed differences ``mode - base_mode`` and the number of
+    seeds on which ``mode`` is better (PT/FT: closer to 1)."""
+    base = {r["seed"]: r for r in runs if r["mode"] == base_mode}
+    rows = sorted([r for r in runs if r["mode"] == mode and r["seed"] in base],
+                  key=lambda r: r["seed"])
+    out = {}
+    for k in METRICS:
+        both = [(r[k], base[r["seed"]][k]) for r in rows
+                if r[k] is not None and base[r["seed"]][k] is not None]
+        diffs = [a - b for a, b in both]
+        hib = HIGHER_IS_BETTER[k]
+        if k == "rate_ratio":
+            better = sum(abs(a - 1) < abs(b - 1) for a, b in both)
+        else:
+            better = sum((d > 0) if hib else (d < 0) for d in diffs)
+        out[k] = {"diffs": diffs, "mean": float(np.mean(diffs)) if diffs else None,
+                  "better_on": int(better), "seeds": len(diffs)}
+    return out
+
+
 def summarise(runs: list, modes) -> tuple[dict, dict]:
     summary, paired = {}, {}
-    base = {r["seed"]: r for r in runs if r["mode"] == "none"}
     for mode in modes:
         rows = sorted([r for r in runs if r["mode"] == mode], key=lambda r: r["seed"])
         if not rows:
@@ -111,21 +134,8 @@ def summarise(runs: list, modes) -> tuple[dict, dict]:
             summary[mode][k] = {"mean": float(np.mean(vals)),
                                 "std": float(np.std(vals, ddof=1)) if len(vals) > 1 else 0.0,
                                 "n": len(vals)}
-        if mode == "none":
-            continue
-        paired[mode] = {}
-        for k in METRICS:
-            diffs = [r[k] - base[r["seed"]][k] for r in rows
-                     if r["seed"] in base and r[k] is not None
-                     and base[r["seed"]][k] is not None]
-            hib = HIGHER_IS_BETTER[k]
-            if k == "rate_ratio":
-                better = sum(abs(r[k] - 1) < abs(base[r["seed"]][k] - 1) for r in rows
-                             if r[k] is not None and base[r["seed"]][k] is not None)
-            else:
-                better = sum((d > 0) if hib else (d < 0) for d in diffs)
-            paired[mode][k] = {"diffs": diffs, "mean": float(np.mean(diffs)) if diffs else None,
-                               "better_on": int(better), "seeds": len(diffs)}
+        if mode != "none":
+            paired[mode] = paired_against(runs, mode, "none")
     return summary, paired
 
 
@@ -146,14 +156,21 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
     rt = A.load_runtime(cid, personas=False, bundle_path=bundle.path, models_dir=mdir)
     cfg = rt.cfg
     rcfg = C.config_for_city(bundle.meta, cfg.utility.max_pickup_km)
-    skipped, table, tmeta = {}, None, None
+    skipped, table, tmeta, net, nmeta = {}, None, None, None, None
     try:
         world0 = C.RepositionWorld.from_scenario(rt.scenario, rt.dispatch_utility.tt, rcfg)
         table, tmeta = S.load_table(mdir, world0)
         rcfg = C.RepositionConfig.from_dict(tmeta.get("config") or {})
     except (FileNotFoundError, ValueError) as e:
         skipped["rl"] = str(e)
-    modes = [m for m in modes if not (m == "rl" and table is None)]
+    if "dqn" in modes:
+        try:
+            world0 = C.RepositionWorld.from_scenario(rt.scenario, rt.dispatch_utility.tt, rcfg)
+            net, nmeta = S.load_dqn(mdir, world0)
+        except (FileNotFoundError, ValueError) as e:
+            skipped["dqn"] = str(e)
+    modes = [m for m in modes if not (m == "rl" and table is None)
+             and not (m == "dqn" and net is None)]
 
     runs = []
     identity = None
@@ -161,7 +178,7 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
         du = A.dispatch_utility_for(sc, bundle)
         world = C.RepositionWorld.from_scenario(sc, du.tt, rcfg)
         for mode in modes:
-            mover = C.make_policy(CORE_MODE[mode], rcfg, table=table)
+            mover = C.make_policy(CORE_MODE[mode], rcfg, table=table, network=net)
             pol = registry.make_policy(DISPATCHER, cfg, sc, models_dir=mdir)
             t0 = time.perf_counter()
             res = S.run_reposition_replay(sc, pol, du, world, mover, seed=SEED_BASE + seed,
@@ -179,13 +196,14 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
                                           and np.array_equal(ref.cum_utility, res.cum_utility)),
                             "total_value": float(mref.total_utility)}
     summary, paired = summarise(runs, modes)
+    dqn_vs_rl = (paired_against(runs, "dqn", "rl") if {"dqn", "rl"} <= set(modes) else None)
     tl = rt.scenario.timeline
     notes = [
         f"Test week {tl.dates[0]} to {tl.dates[-1]}, {rt.scenario.drivers.n} drivers, seeds "
         f"0..{seeds - 1}; seed 0 is the offline Results week, other seeds re-sample its "
         f"requests at the same rate.",
         f"Dispatcher in every run: {registry.get_spec(DISPATCHER).name} ({DISPATCHER}), the "
-        f"app's default rule and the one the RL table was trained with.",
+        f"app's default rule and the one both repositioning models were trained with.",
         "Dispatcher and repositioning decide on travel tables from trips before the test "
         "week; the forecast is seasonal naive (1-2 weeks earlier). What happens uses tables "
         "from every trip.",
@@ -198,14 +216,21 @@ def run_city(city_id: str | None = None, *, bundle_path=None, models_dir=None,
         notes.append(f"RL table: {tmeta.get('episodes')} episodes on the training week and a "
                      f"seasonal-naive forecast week ({tmeta.get('states_visited')} of "
                      f"{tmeta.get('states_total')} states visited).")
+    if nmeta:
+        notes.append(f"Double DQN: {nmeta.get('episodes')} episodes on the same weeks "
+                     f"({nmeta.get('transitions')} transitions, {nmeta.get('gradient_steps')} "
+                     f"gradient steps, {nmeta.get('parameters')} weights).")
     if bundle.meta.get("kind") == "synthetic":
         notes.append("This city is synthetic.")
     doc = {"city": cid, "created": datetime.now().isoformat(timespec="seconds"),
            "seeds": int(seeds), "modes": list(modes), "labels": MODE_LABELS,
-           "runs": runs, "summary": summary, "paired": paired, "skipped": skipped,
-           "identity_check": identity, "notes": notes, "table": tmeta and {
+           "runs": runs, "summary": summary, "paired": paired, "dqn_vs_rl": dqn_vs_rl,
+           "skipped": skipped, "identity_check": identity, "notes": notes, "table": tmeta and {
                k: tmeta.get(k) for k in ("episodes", "states_visited", "states_total",
-                                         "created", "config")}}
+                                         "created", "config")},
+           "network": nmeta and {
+               k: nmeta.get(k) for k in ("episodes", "transitions", "gradient_steps",
+                                         "parameters", "dqn", "created", "config")}}
     (out / "repositioning.json").write_text(json.dumps(doc, indent=1, default=float))
     with open(out / "repositioning.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=RUN_KEYS)
@@ -244,6 +269,10 @@ def markdown(doc: dict) -> str:
               "|---|" + "---|" * sum(c[1] in METRICS for c in cols)]
     for mode, p in doc["paired"].items():
         lines.append(f"| {MODE_LABELS[mode]} | " + " | ".join(
+            f"{p[k]['better_on']}/{p[k]['seeds']}" for _, k, _ in cols if k in METRICS) + " |")
+    p = doc.get("dqn_vs_rl")
+    if p:
+        lines.append("| Double DQN against the Q-table | " + " | ".join(
             f"{p[k]['better_on']}/{p[k]['seeds']}" for _, k, _ in cols if k in METRICS) + " |")
     return "\n".join(lines)
 

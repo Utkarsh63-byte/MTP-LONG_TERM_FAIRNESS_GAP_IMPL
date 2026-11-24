@@ -172,6 +172,9 @@ def test_observation_state_reflects_demand_gap_fairness_and_hours():
                   d_busy=-0.4, counts=np.array([1.0, 0.0, 0.0]))
     z, tb, gap, rate, busy, hours = w.space.decode(o.state)
     assert (z, tb, rate, busy, hours) == (0, 10, 2, 0, 1)   # 30 slots = 2.5 h
+    # the unbucketed inputs travel with the observation (the Double DQN reads them)
+    assert (o.profile, o.left_slots) == (42, 30)
+    assert (o.d_rate, o.d_busy) == pytest.approx((0.4, -0.4))
     assert o.gap > 2.0 and gap == 2                          # zone 2 is far busier
     assert o.opp[2] > o.opp[1] > o.opp[0]
     assert o.p_match == pytest.approx(min(1.0, o.opp[0]))
@@ -297,6 +300,34 @@ def _obs(**kw):
     return C.Observation(**base)
 
 
+def test_features_of_an_observation_by_hand():
+    cfg = C.RepositionConfig(max_move_km=4.0, max_move_min=16.0)
+    o = _obs(mask=np.array([True, True, False]), opp=np.array([0.1, 0.2, 4.5]),
+             profile=24 + 6, d_rate=1.7, d_busy=-0.3, left_slots=90)
+    x = C.features(o, cfg)
+    assert x.dtype == np.float32 and x.shape == (C.n_features(3),) == (3 * 5 + 8,)
+    assert len(C.feature_names(3)) == len(x)
+    assert C.feature_names(3)[:5] == ["feasible_0", "km_0", "minutes_0", "log_demand_0",
+                                      "opportunity_0"]
+    per = x[:15].reshape(3, 5)
+    assert per[:, 0].tolist() == [1.0, 1.0, 0.0]                        # feasible
+    assert per[:, 1] == pytest.approx([0.0, 0.25, 0.5])                 # km / 4
+    assert per[:, 2] == pytest.approx([0.0, 0.25, 0.5])                 # minutes / 16
+    assert per[:, 3] == pytest.approx(np.log1p([5.0, 6.0, 9.0]))        # log(1 + demand)
+    assert per[:, 4] == pytest.approx([0.1, 0.2, 3.0])                  # opportunity, cap 3
+    g = dict(zip(C.GLOBAL_FEATURES, x[15:]))
+    assert g["hour_sin"] == pytest.approx(1.0, abs=1e-6)                # 06:00
+    assert g["hour_cos"] == pytest.approx(0.0, abs=1e-6)
+    assert g["weekend"] == 1.0
+    assert g["log_gap"] == pytest.approx(math.log(4.0))
+    assert g["rate_deficit"] == 1.0 and g["busy_deficit"] == pytest.approx(-0.3)  # clipped
+    assert g["shift_left"] == 1.0                                       # 90 slots, cap 6 h
+    assert g["p_match"] == pytest.approx(0.1)
+    # computed once per observation
+    assert C.features_of(o, cfg) is C.features_of(o, cfg)
+    assert np.array_equal(C.features_of(o, cfg), x)
+
+
 def test_rl_policy_uses_the_table(tmp_path):
     cfg = C.RepositionConfig(min_visits=2)
     q = C.QTable(n_states=1, n_actions=3)
@@ -312,7 +343,11 @@ def test_rl_policy_uses_the_table(tmp_path):
     with pytest.raises(ValueError):
         C.make_policy("teleport", cfg)
     assert C.make_policy("off", cfg) is None
-    assert C.MODES == C.LIVE_MODES == ("off", "rl")        # the heuristics are gone
+    # the heuristics are gone; two learned modes: the Q-table and the Double DQN
+    assert C.MODES == C.LIVE_MODES == ("off", "rl", "dqn")
+    assert C.LEARNED_MODES == ("rl", "dqn")
+    with pytest.raises(ValueError):
+        C.make_policy("dqn", cfg)                       # the DQN needs its network
     for gone in ("demand", "random"):
         with pytest.raises(ValueError):
             C.make_policy(gone, cfg)

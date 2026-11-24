@@ -1,4 +1,4 @@
-"""Offline comparison of the repositioning configurations (no repositioning, RL)."""
+"""Offline comparison of the repositioning configurations (none, Q-table, Double DQN)."""
 from __future__ import annotations
 
 import json
@@ -17,6 +17,7 @@ def trained(tmp_path_factory, tiny_bundle_path):
     out = tmp_path_factory.mktemp("xmodels")
     training.train_city(bundle_path=tiny_bundle_path, models_dir=out, episodes=2)
     T.train_reposition(bundle_path=tiny_bundle_path, models_dir=out, episodes=2, variants=1)
+    T.train_dqn(bundle_path=tiny_bundle_path, models_dir=out, episodes=2, variants=1)
     return out
 
 
@@ -43,12 +44,14 @@ def test_every_configuration_on_every_seed(summary):
         same = {(r["requests"], r["servable"], r["driver_hours"]) for r in rows if r["seed"] == k}
         assert len(same) == 1
     out = json.loads((res / "tiny" / "repositioning.json").read_text())
-    assert X.MODES == ("none", "rl")
+    assert X.MODES == ("none", "rl", "dqn")
     assert out["city"] == "tiny" and len(out["runs"]) == len(X.MODES) * 2
-    assert set(out["summary"]) == set(X.MODES)
+    assert set(out["summary"]) == set(X.MODES) and set(out["paired"]) == {"rl", "dqn"}
     assert (res / "tiny" / "repositioning.csv").exists()
     assert out["identity_check"]["equal"] is True
     assert "test week" in " ".join(out["notes"])
+    assert "Double DQN" in " ".join(out["notes"]) and out["skipped"] == {}
+    assert out["network"]["parameters"] == 7431 and out["network"]["episodes"] == 2
 
 
 def test_summary_is_mean_and_spread_over_seeds(summary):
@@ -64,6 +67,17 @@ def test_summary_is_mean_and_spread_over_seeds(summary):
            if r["mode"] == "none"]
     assert d["diffs"] == pytest.approx(list(np.subtract(rl, off)))
     assert d["better_on"] == sum(x > 0 for x in d["diffs"]) or not X.HIGHER_IS_BETTER["served_pct"]
+    # the Double DQN seed by seed against the Q-table
+    by = {(r["mode"], r["seed"]): r for r in s["runs"]}
+    for k in X.METRICS:
+        p = s["dqn_vs_rl"][k]
+        want = [by[("dqn", seed)][k] - by[("rl", seed)][k] for seed in (0, 1)]
+        assert p["diffs"] == pytest.approx(want) and p["seeds"] == 2
+    p = s["dqn_vs_rl"]["net_value"]
+    assert p["better_on"] == sum(x > 0 for x in p["diffs"])
+    p = s["dqn_vs_rl"]["rate_ratio"]
+    assert p["better_on"] == sum(abs(by[("dqn", k)]["rate_ratio"] - 1)
+                                 < abs(by[("rl", k)]["rate_ratio"] - 1) for k in (0, 1))
 
 
 def test_seed_zero_none_is_the_offline_result_of_the_dispatcher(summary, trained,
@@ -93,10 +107,19 @@ def test_markdown_tables(summary):
         assert name in md
 
 
-def test_rl_is_skipped_without_a_table(tiny_bundle_path, tmp_path):
+def test_learned_modes_are_skipped_without_their_models(tiny_bundle_path, tmp_path, trained):
     from fairfare import training
     training.train_city(bundle_path=tiny_bundle_path, models_dir=tmp_path, episodes=1)
     shutil.rmtree(tmp_path / "res", ignore_errors=True)
     s = X.run_city(bundle_path=tiny_bundle_path, models_dir=tmp_path, results_dir=tmp_path / "res",
                    seeds=1)
-    assert "rl" not in {r["mode"] for r in s["runs"]} and "rl" in s["skipped"]
+    assert {r["mode"] for r in s["runs"]} == {"none"}
+    assert set(s["skipped"]) == {"rl", "dqn"} and s["dqn_vs_rl"] is None
+    # only the Q-table: the Double DQN is skipped, the rest runs
+    for f in ("reposition.npz", "reposition.json"):
+        shutil.copy(trained / f, tmp_path / f)
+    s = X.run_city(bundle_path=tiny_bundle_path, models_dir=tmp_path, results_dir=tmp_path / "res",
+                   seeds=1)
+    assert {r["mode"] for r in s["runs"]} == {"none", "rl"} and set(s["skipped"]) == {"dqn"}
+    assert "no Double DQN" in s["skipped"]["dqn"]
+    assert "Double DQN against" not in X.markdown(s)

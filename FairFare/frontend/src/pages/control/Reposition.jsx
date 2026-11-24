@@ -11,6 +11,22 @@ export const REPO_COLOR = '#22D3EE';
 const MODE_HELP = {
   off: 'Free drivers wait where their last trip ended (the thesis setting).',
   rl: 'A learned Q-table decides where each free driver waits: stay, or drive to a nearby zone.',
+  dqn: 'A Double DQN (a small neural network, trained offline) decides where each free driver waits: stay, or drive to a nearby zone.',
+};
+
+// short button labels; both learned modes are reinforcement learning
+const MODE_LABEL = { off: 'Off', rl: 'Q-table', dqn: 'Double DQN' };
+
+/** "table: 40 episodes · 57,010 states" or "network: 40 episodes · 7,431 weights". */
+export function modelSummary(model) {
+  if (!model) return null;
+  if (model.kind === 'dqn') return `network: ${model.episodes} episodes · ${fmtNumber(model.parameters)} weights`;
+  return `table: ${model.episodes} episodes · ${fmtNumber(model.states_visited)} states`;
+}
+
+const MODEL_TITLE = {
+  qtable: 'The learned table: episodes of training on the training week and a forecast week',
+  dqn: 'The Double DQN: episodes of training on the training week and a forecast week, and the weights of its network',
 };
 
 const KIND = {
@@ -40,25 +56,27 @@ export function RepositionPanel({ session, metrics, events, onControl, busy, isM
   const st = metrics?.reposition;
   const recent = useMemo(() => repositionEvents(events), [events]);
   const model = info?.model;
+  const modes = info?.modes ?? [];
   return (
     <Panel
       title="Repositioning"
       right={model ? (
-        <span className="text-[11px] text-white/45" title="The learned table: episodes of training on the training week and a forecast week">
-          table: {model.episodes} episodes · {fmtNumber(model.states_visited)} states
+        <span className="text-[11px] text-white/45" title={MODEL_TITLE[model.kind] ?? MODEL_TITLE.qtable}>
+          {modelSummary(model)}
         </span>
       ) : null}
     >
       <div data-testid="reposition-panel">
-        <div role="radiogroup" aria-label="Repositioning mode" className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1 ring-1 ring-white/[0.08]">
-          {(info?.modes ?? []).map((m) => {
+        <div role="radiogroup" aria-label="Repositioning mode" className="grid gap-1 rounded-xl bg-white/[0.06] p-1 ring-1 ring-white/[0.08]"
+          style={{ gridTemplateColumns: `repeat(${Math.max(modes.length, 1)}, minmax(0, 1fr))` }}>
+          {modes.map((m) => {
             const on = m.id === mode;
             return (
               <button key={m.id} type="button" role="radio" aria-checked={on} disabled={!session || busy || !m.available}
-                title={m.available ? MODE_HELP[m.id] : 'No trained table for this city'}
+                title={m.available ? MODE_HELP[m.id] ?? m.name : `${m.name}: not trained for this city`}
                 onClick={() => onControl('reposition', m.id)}
                 className={`rounded-lg px-1.5 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-40 ${on ? 'bg-white text-ink' : 'text-white/65 hover:text-white'}`}>
-                {m.id === 'rl' ? 'RL' : m.name}
+                {MODE_LABEL[m.id] ?? m.name}
               </button>
             );
           })}
@@ -131,6 +149,7 @@ export function RepositionDecisionView({ id, currency, onClose }) {
   if (d.error) return <div className="p-5 text-[13px] text-rose-200">{d.error.message}</div>;
   const x = d.data;
   const labels = x.state?.labels ?? {};
+  const dqn = x.mode === 'dqn';
   return (
     <div data-testid="reposition-decision" className="flex h-full flex-col text-white">
       <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] px-5 py-4">
@@ -163,8 +182,8 @@ export function RepositionDecisionView({ id, currency, onClose }) {
             <thead className="text-left text-[10.5px] uppercase tracking-wider text-white/40">
               <tr><th className="py-1 font-semibold">Where</th><th className="font-semibold">km</th><th className="font-semibold">min</th>
                 <th className="font-semibold" title="Forecast requests an hour near the zone">demand/h</th>
-                <th className="font-semibold" title="The learned Q-value (in typical trips)">score</th>
-                <th className="font-semibold" title="How often training tried this option in this state">seen</th></tr>
+                <th className="font-semibold" title={dqn ? "The network's Q-value (in typical trips)" : 'The learned Q-value (in typical trips)'}>score</th>
+                <th className="font-semibold" title={dqn ? 'Visit counts belong to the Q-table; a network has none' : 'How often training tried this option in this state'}>seen</th></tr>
             </thead>
             <tbody>
               {x.options.map((o) => (
@@ -182,7 +201,10 @@ export function RepositionDecisionView({ id, currency, onClose }) {
           </table>
           <p className="mt-2 text-[11px] leading-snug text-white/40">
             Moves are allowed within the dispatcher&apos;s pickup radius, if the car can arrive before the shift ends, never straight back, and at most 3 between trips.
-            An empty km costs what the rules charge for an empty drive to a pickup ({currency} at the city&apos;s value per km). The RL table only acts on options seen often enough in training.
+            An empty km costs what the rules charge for an empty drive to a pickup ({currency} at the city&apos;s value per km).{' '}
+            {dqn
+              ? 'The Double DQN scores every allowed option with its network and takes the best one (staying wins a tie).'
+              : 'The RL table only acts on options seen often enough in training.'}
           </p>
         </div>
       </div>

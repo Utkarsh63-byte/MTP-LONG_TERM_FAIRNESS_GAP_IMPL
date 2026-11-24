@@ -47,6 +47,9 @@ DEFAULT_PREFERENCE = ("nyc", "chicago", "bengaluru")
 # riders serves the most riders, earns more and never refuses one; docs/RESEARCH_LAB.md)
 DEFAULT_RULES = ("ours_riders", "ours")
 CONTROL_ACTIONS = ("play", "pause", "speed", "algorithm", "traffic", "surge", "reposition")
+# the files a learned repositioning mode needs in data/models/<city>/
+REPOSITION_FILES = {"rl": ("reposition.npz",),
+                    "dqn": ("reposition_dqn.pt", "reposition_dqn.json")}
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 NO_CITY = ("No city bundle is built yet; build one with "
            "`python -m fairfare.cities build nyc` and restart the server.")
@@ -338,12 +341,14 @@ class AppState:
         self.runtimes[cid] = rt
         return rt
 
-    def has_reposition_table(self, cid: str) -> bool:
-        return (self.cities[cid]["models_dir"] / "reposition.npz").exists()
+    def has_reposition_model(self, cid: str, mode: str) -> bool:
+        """The files of a learned repositioning mode exist ("off" needs none)."""
+        files = REPOSITION_FILES.get(mode, ())
+        return all((self.cities[cid]["models_dir"] / f).exists() for f in files)
 
     def _make_engine(self, cid: str, algorithm: str, speed: float,
                      reposition: str = "off") -> LiveEngine:
-        if reposition == "rl" and not self.has_reposition_table(cid):
+        if not self.has_reposition_model(cid, reposition):
             reposition = "off"
         eng = LiveEngine(self.runtime(cid), algorithm, speed=speed, reposition="off")
         if reposition != "off":
@@ -447,11 +452,12 @@ class AppState:
 
     def placeholder_reposition(self, cid: str) -> dict:
         from ..reposition import core as RC
-        trained = self.has_reposition_table(cid)
-        mode = self.reposition if (self.reposition != "rl" or trained) else "off"
-        return {"mode": mode, "trained": trained, "model": None,
-                "modes": [{"id": m, "name": RC.MODE_NAMES[m],
-                           "available": m != "rl" or trained} for m in RC.LIVE_MODES]}
+        have = {m: self.has_reposition_model(cid, m) for m in RC.LIVE_MODES}
+        mode = self.reposition if have.get(self.reposition) else "off"
+        return {"mode": mode, "trained": any(have[m] for m in RC.LEARNED_MODES),
+                "model": None,
+                "modes": [{"id": m, "name": RC.MODE_NAMES[m], "available": have[m]}
+                          for m in RC.LIVE_MODES]}
 
     def session_payload(self) -> dict | None:
         if self.engine is None:

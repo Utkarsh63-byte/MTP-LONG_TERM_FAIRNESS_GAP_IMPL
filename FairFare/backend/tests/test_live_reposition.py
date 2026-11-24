@@ -38,6 +38,7 @@ def models(tmp_path_factory, tiny_bundle_path):
     out = tmp_path_factory.mktemp("lr_models")
     training.train_city(bundle_path=tiny_bundle_path, models_dir=out, episodes=2)
     T.train_reposition(bundle_path=tiny_bundle_path, models_dir=out, episodes=2, variants=1)
+    T.train_dqn(bundle_path=tiny_bundle_path, models_dir=out, episodes=2, variants=1)
     return out
 
 
@@ -79,6 +80,16 @@ def _rl_varied(make, **kw):
     return eng
 
 
+def _force_dqn(eng, scores):
+    """Make the Double DQN score the options `scores` everywhere (last layer: no weights,
+    the scores as biases)."""
+    import torch
+    last = [m for m in eng._repo_dqn.net if isinstance(m, torch.nn.Linear)][-1]
+    with torch.no_grad():
+        last.weight.zero_()
+        last.bias.copy_(torch.tensor(scores, dtype=torch.float32))
+
+
 def _invariants(eng):
     from fairfare.engine.live import OFFLINE, REPOSITIONING
     for v in range(eng.n):
@@ -103,7 +114,12 @@ def test_off_by_default_and_nothing_moves(make):
     s = eng.session()
     assert set(s["reposition"]) == REPO_SESSION_KEYS
     assert s["reposition"]["mode"] == "off" and s["reposition"]["trained"] is True
-    assert [m["id"] for m in s["reposition"]["modes"]] == list(C.LIVE_MODES) == ["off", "rl"]
+    assert [m["id"] for m in s["reposition"]["modes"]] == list(C.LIVE_MODES) \
+        == ["off", "rl", "dqn"]
+    assert [m["name"] for m in s["reposition"]["modes"]] == ["Off", "RL: Q-table",
+                                                             "RL: Double DQN"]
+    assert all(m["available"] for m in s["reposition"]["modes"])
+    assert s["reposition"]["model"]["kind"] == "qtable"
     for _ in range(240):
         eng.step(30)
         assert not (eng.status == 5).any()
@@ -133,7 +149,9 @@ def test_mode_validation(make, rt, tmp_path):
             eng.set_reposition(bad)
     eng.set_reposition("rl")
     assert eng.session()["reposition"]["mode"] == "rl"
-    assert [m["id"] for m in eng.session()["reposition"]["modes"]] == ["off", "rl"]
+    assert [m["id"] for m in eng.session()["reposition"]["modes"]] == ["off", "rl", "dqn"]
+    eng.set_reposition("dqn")
+    assert eng.session()["reposition"]["mode"] == "dqn"
     eng.set_reposition("off")
     import dataclasses
     bare = dataclasses.replace(rt, models_dir=tmp_path)
@@ -143,9 +161,10 @@ def test_mode_validation(make, rt, tmp_path):
     e2 = LiveEngine(bare, "ours", clock=FakeClock())
     s = e2.session()["reposition"]
     assert s["trained"] is False and s["model"] is None
-    assert next(m for m in s["modes"] if m["id"] == "rl")["available"] is False
-    with pytest.raises(EngineError):
-        e2.set_reposition("rl")
+    assert [m["available"] for m in s["modes"]] == [True, False, False]
+    for mode in ("rl", "dqn"):
+        with pytest.raises(EngineError, match="train"):
+            e2.set_reposition(mode)
     e2.set_reposition("off")
 
 
@@ -404,6 +423,140 @@ def test_stories_count_moving_drivers_as_free(make):
     eng.step(1800)
     st = eng.story("rush-hour")
     assert st["decisions"]["ours"]["candidates"] is not None
+
+
+# ---------------------------------------------------------------- Double DQN
+def test_the_double_dqn_loads_on_first_use_and_is_kept(make):
+    eng = make()
+    assert eng._repo_dqn is None and eng._repo_dqn_meta is not None   # settings, no weights
+    eng.set_reposition("dqn")
+    net = eng._repo_dqn
+    assert net is not None and net.opt is None and net.X is None      # inference only
+    eng.set_reposition("rl")
+    eng.set_reposition("off")
+    eng.set_reposition("dqn")
+    assert eng._repo_dqn is net
+    m = eng.session()["reposition"]["model"]
+    assert m["kind"] == "dqn" and m["parameters"] == 7431 and m["hidden"] == [64, 64]
+    assert m["episodes"] == 2 and m["dispatcher"] == "ours_riders" and m["transitions"] > 0
+    assert m["trained_on"] == ["training week", "seasonal-naive forecast week"]
+    eng.set_reposition("rl")
+    assert eng.session()["reposition"]["model"]["kind"] == "qtable"
+
+
+def test_dqn_moves_free_drivers_and_explains_with_its_networks_scores(make):
+    from fairfare.engine.live import REPOSITIONING
+    eng = make(reposition="dqn")
+    _force_dqn(eng, [0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0])   # the nearest zone, if allowed
+    seen_moving = None
+    for _ in range(240):
+        eng.step(30)
+        _invariants(eng)
+        moving = np.flatnonzero(eng.status == REPOSITIONING)
+        if seen_moving is None and len(moving):
+            seen_moving = int(moving[0])
+            p = _clean_json(eng.persona(seen_moving))
+            assert p["status"] == "repositioning"
+            assert p["reposition"]["reason"].startswith("The Double DQN sent ")
+    decs = [_clean_json(eng._repo_public(d)) for d in eng._repo_log.values()]
+    assert decs and all(d["mode"] == "dqn" for d in decs)
+    moves = [d for d in decs if d["action"] == "move"]
+    stays = [d for d in decs if d["action"] == "stay"]
+    assert moves and seen_moving is not None
+    for d in moves:
+        first = d["options"][1]                            # action 1: the nearest zone
+        assert first["chosen"] and first["zone"] == d["to_zone"]
+        assert first["q"] == pytest.approx(5.0)
+        assert d["options"][0]["q"] == pytest.approx(0.0)
+        assert all(o["visits"] is None for o in d["options"])   # a network counts no visits
+        assert d["reason"].startswith("The Double DQN sent ")
+        assert "scores the move 5.00 against 0.00 for staying" in d["reason"]
+    for d in stays:                                        # only when the nearest zone was out
+        assert len(d["options"]) == 1 or not d["options"][1]["feasible"]
+        assert d["reason"].startswith("The Double DQN kept ")
+    st = eng.reposition_stats()
+    assert st["mode"] == "dqn" and st["started"] >= len(moves) > 0
+
+
+def test_dqn_keeps_drivers_where_staying_scores_best(make):
+    eng = make(reposition="dqn")
+    _force_dqn(eng, [5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    for _ in range(120):
+        eng.step(30)
+    assert not (eng.status == 5).any()
+    decs = list(eng._repo_log.values())
+    st = eng.reposition_stats()
+    assert decs and all(d["action"] == "stay" for d in decs)
+    assert st["started"] == 0 and st["stays"] == st["decisions"] > 0
+    could = [d for d in decs if any(o["feasible"] for o in d["options"][1:])]
+    assert could
+    for d in could:
+        assert d["reason"].startswith("The Double DQN kept ")
+        assert "staying scores 5.00, the best move" in d["reason"]
+
+
+def test_the_trained_double_dqn_keeps_every_invariant(make):
+    eng = make(reposition="dqn")
+    for _ in range(240):
+        eng.step(30)
+        _invariants(eng)
+    view = _clean_json(eng.reposition_view())
+    assert view["mode"] == "dqn" and view["model"]["kind"] == "dqn"
+    assert all(set(d) == REPO_DECISION_KEYS for d in view["decisions"])
+    for d in eng._repo_log.values():
+        q = [o["q"] for o in d["options"]]
+        assert all(x is not None and np.isfinite(x) for x in q)
+        chosen = next(o for o in d["options"] if o["chosen"])
+        allowed = [o["q"] for o in d["options"] if o["feasible"]]
+        assert chosen["feasible"] and chosen["q"] == max(allowed)
+
+
+def test_big_steps_equal_small_steps_with_the_double_dqn(make):
+    def mk():
+        eng = make(reposition="dqn")
+        _force_dqn(eng, [0.0, 1.0, 2.0, 0.5, 3.0, 0.0, 1.5])
+        return eng
+    a, b = mk(), mk()
+    a.step(3 * 3600)
+    for _ in range(3 * 120):
+        b.step(30)
+    assert a._served == b._served and np.allclose(a.cum_utility, b.cum_utility)
+    assert [d["to_zone"] for d in a._repo_log.values()] == \
+        [d["to_zone"] for d in b._repo_log.values()]
+    assert any(d["action"] == "move" for d in a._repo_log.values())
+
+
+def test_without_pytorch_the_app_runs_and_the_double_dqn_says_what_is_missing(make,
+                                                                              monkeypatch):
+    import sys
+
+    from fairfare.engine.live import EngineError
+    monkeypatch.delitem(sys.modules, "fairfare.reposition.dqn", raising=False)
+    monkeypatch.setitem(sys.modules, "torch", None)          # "import torch" now fails
+    eng = make()                                             # sessions never need PyTorch
+    eng.set_reposition("rl")
+    eng.step(600)
+    with pytest.raises(EngineError, match="needs PyTorch"):
+        eng.set_reposition("dqn")
+    assert eng.repo_mode == "rl"                             # the mode it had is kept
+
+
+def test_a_double_dqn_trained_for_other_settings_is_not_offered(rt, tmp_path):
+    import dataclasses
+
+    from fairfare.engine.live import EngineError, LiveEngine
+    for f in rt.models_dir.iterdir():
+        (tmp_path / f.name).write_bytes(f.read_bytes())
+    doc = json.loads((tmp_path / "reposition_dqn.json").read_text())
+    doc["config"]["max_move_min"] = 99.0
+    (tmp_path / "reposition_dqn.json").write_text(json.dumps(doc))
+    eng = LiveEngine(dataclasses.replace(rt, models_dir=tmp_path), "ours", clock=FakeClock())
+    s = eng.session()["reposition"]
+    assert [m["available"] for m in s["modes"]] == [True, True, False] and s["trained"] is True
+    with pytest.raises(EngineError, match="other repositioning settings"):
+        eng.set_reposition("dqn")
+    eng.set_reposition("rl")                              # the Q-table still works
+    assert eng.repo_mode == "rl"
 
 
 # ---------------------------------------------------------------- workflow

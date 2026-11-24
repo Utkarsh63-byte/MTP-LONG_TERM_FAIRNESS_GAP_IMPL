@@ -106,6 +106,25 @@ and random repositioning), implement what the research lab supports.
       comparison (kept as lab baselines only); RL table retrained with FairFare +
       riders; comparison rerun (net value -2.6 / -0.8 / -3.8 %, stays off by default)
 - [x] Docs (CONTRACTS, README, specs, REPOSITIONING, RESEARCH_LAB), local commit
+## User test 5 - Double DQN repositioning in the app (tests first)
+User asks: implement the Double DQN repositioning that was lab-only (add PyTorch if
+needed), test it thoroughly.
+- [x] PyTorch 2.15.0 (CPU) in the venv and `requirements.txt`
+- [x] `reposition/dqn.py`: the lab's network (43-64-64-7), Double DQN targets, Huber
+      loss, Adam, replay, target copies, masking; features in `core.py` (the lab's,
+      tested equal); one gradient step tested equal to the lab's numpy step
+- [x] Same transitions and rewards as the Q-table (`sim.py` learns through either);
+      `train.py --model qtable|dqn|both`; the Q-table's training is bit-identical
+- [x] Trained for all three cities (2.4 / 4.5 / 4.1 million transitions, deterministic);
+      offline comparison with three configurations (the none and Q-table rows are
+      unchanged): Double DQN above the Q-table on net value in every city, positive
+      against no repositioning only in Chicago; stays off by default
+- [x] Live mode `dqn` (settings checked when a session starts, weights loaded with
+      PyTorch on first use), reasons with the network's scores, API, Control room
+      (Off / Q-table / Double DQN), decision view, mock parity, screenshots 11-13
+- [x] Tested: new backend and frontend tests, full suites, live check in three cities,
+      e2e rides with the Double DQN on
+- [x] Docs (REPOSITIONING, README, CONTRACTS, RESEARCH_LAB), local commit
 ## Phase 4 - finish
 - [x] Full test run: backend 260 passed (2 network tests skipped), frontend 181 passed
 - [x] One-command start (`scripts/run.sh`), README with a 5-minute demo script
