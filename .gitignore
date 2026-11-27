@@ -41,3 +41,4 @@ dataset/processed/trips.parquet
 # But allow small processed files (force add them)
 !dataset/processed/*.npz
 !dataset/raw/od_hour_traveltime.csv
+FairFare_Share.zip
