@@ -7,7 +7,7 @@ cache/
 yellow_tripdata_*.csv
 od_hour_traveltime.csv
 od_hour_traveltime.csv
-
+FairFare_Share.zip
 # Python
 __pycache__/
 *.pyc
