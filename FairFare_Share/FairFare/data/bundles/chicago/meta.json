@@ -1,0 +1,95 @@
+{
+  "id": "chicago",
+  "name": "Chicago",
+  "country": "USA",
+  "kind": "real",
+  "pipeline": "bundle",
+  "source": "City of Chicago - Taxi Trips 2019 (h4cq-z3dy)",
+  "source_url": "https://data.cityofchicago.org/d/h4cq-z3dy",
+  "description": "Real City of Chicago taxi trips from March 2019 on the city's 77 community areas. The 200 drivers are real taxis whose weekly schedules come from their own trips.",
+  "currency": "$",
+  "currency_code": "USD",
+  "timezone": "America/Chicago",
+  "epoch": "2019-03-01T00:00:00",
+  "data_start": "2019-03-01",
+  "data_end": "2019-04-01",
+  "train_week": [
+    "2019-03-18",
+    "2019-03-25"
+  ],
+  "test_week": [
+    "2019-03-25",
+    "2019-04-01"
+  ],
+  "slot_minutes": 5,
+  "n_nodes": 77,
+  "center": [
+    41.89704,
+    -87.65794
+  ],
+  "zoom": 10.6,
+  "bbox": [
+    -87.94011,
+    41.64454,
+    -87.52414,
+    42.02304
+  ],
+  "grid_rotation_deg": 0.0,
+  "fare_per_km": 3.5848,
+  "tariff": {
+    "base": 3.25,
+    "per_km": 1.4,
+    "per_min": 0.33,
+    "min_fare": 5.0,
+    "driver_share": 0.75
+  },
+  "config_overrides": {
+    "utility.max_pickup_km": 8.0
+  },
+  "fleet": {
+    "n_drivers": 200,
+    "source": "real taxi schedules inferred from Taxi ID (Chicago Taxi Trips 2019)"
+  },
+  "stats": {
+    "trips_raw": 1373478,
+    "trips_after_areas": 1373478,
+    "trips_after_duration": 1333236,
+    "trips_after_distance": 1172050,
+    "trips_after_speed": 1140458,
+    "trips_after_fare": 1140233,
+    "trips_kept": 1140109,
+    "taxis_seen": 4197,
+    "taxis_active_test_week": 4016,
+    "taxis_in_both_weeks": 3925,
+    "shifts_inferred": 158626,
+    "shifts_split_over_cap": 10834,
+    "taxis_full_time": 1967,
+    "taxis_part_time": 756,
+    "taxis_in_between": 1293,
+    "fleet_full_time": 100,
+    "fleet_part_time": 36,
+    "fleet_in_between": 64,
+    "taxi_hours_test_week_median": 39.33,
+    "fleet_hours_test_week_median": 39.88,
+    "fleet_homes_ohare": 72,
+    "ohare_pickup_share_test_week_pct": 8.5,
+    "ohare_shift_start_share_pct": 32.3,
+    "trips_in_tables": 1140109,
+    "trips_train_week": 256564,
+    "trips_test_week": 235386,
+    "drivers": 200,
+    "od_pairs_observed_pct": 31.79,
+    "tt_direct_cells_pct": 1.04
+  },
+  "limitations": [
+    "Each Taxi ID is treated as one driver, so the schedules are an estimate: a taxi shared by two drivers looks like one person working very long hours.",
+    "Shifts are inferred from trips alone: a pause of more than 3 hours starts a new shift, a shift starts 10 minutes before its first pickup and ends at its last drop-off, and a shift over 14 hours is split at its longest pause. Time spent waiting before the first fare is not seen.",
+    "The source rounds trip times to 15 minutes for privacy; every pickup time is moved by a fixed pseudo-random offset of up to 7.5 minutes so requests do not all arrive on the quarter hour.",
+    "Locations are known only to the community area (77 areas, some several kilometres across), so short trips inside one area all look the same and pickup points on the map are random points inside the area.",
+    "Only licensed taxis are included. Uber, Lyft and other ride-hail trips, most of Chicago's rides in 2019, are not in this data.",
+    "Trips that start or end outside Chicago's community areas are not included.",
+    "The 200 drivers are a random sample, kept to the real group mix (1953 full-time, 709 part-time, 1263 in-between), of the 3925 taxis online at least 2 hours in both the training and the test week.",
+    "O'Hare has 8.5% of test-week pickups but is the first pickup of 32.3% of the inferred shifts: many drivers start at the airport, and a wait of more than 3 hours in the airport taxi queue also ends a shift under this rule. 72 of the 200 drivers start their shifts there.",
+    "Requests are a thinned sample of the real trips, sized so the 200 drivers face about 60% load."
+  ]
+}

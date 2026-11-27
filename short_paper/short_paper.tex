@@ -1,0 +1,240 @@
+% =====================================================================
+%  Equal Earnings Are Not Equal Pay: Making Driver Fairness Hours-Aware in Ride-Hailing
+%  Short paper --- progress report
+%
+%  Compile:  pdflatex short_paper && bibtex short_paper
+%            && pdflatex short_paper && pdflatex short_paper
+%
+%  Single column on purpose: the tables are wide and this is a short paper
+%  meant to be read, not typeset to a venue limit. To move to a venue,
+%  replace the \documentclass line:
+%    Springer LNCS (ECML PKDD):  \documentclass{llncs}
+%    ACM (KDD, FAccT):           \documentclass[sigconf]{acmart}
+%    IEEE (ICDM):                \documentclass[conference]{IEEEtran}
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=0.95in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage{times}
+\usepackage{tcolorbox}
+
+\definecolor{navy}{HTML}{102540}
+\definecolor{accent}{HTML}{1F4E79}
+
+\captionsetup{font=small,labelfont=bf}
+\captionsetup[table]{skip=4pt}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.12}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\Var}{\mathrm{Var}}
+
+\title{\textbf{\color{navy}Equal Earnings Are Not Equal Pay: Making Driver Fairness Hours-Aware in Ride-Hailing}\\[4pt]
+       \large\itshape\color{accent}Short paper --- progress report}
+\author{Utkarsh Pandey\\ \small Master's Thesis Project}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Ride-hailing apps decide which driver gets each ride request. Recent research adds a fairness rule to that decision: try to give every driver a similar total income for the week. We show that this rule backfires, because it ignores how long each driver actually worked. If a driver who was online for 15 hours has to finish the week with the same total as a driver who was online for 50, the app must give the short-shift driver the better requests. Measured per hour worked, the part-time driver then earns more. In our experiments they earned 1.62\(\times\) as much per hour. We prove this is unavoidable: you cannot make weekly totals equal and hourly pay equal at the same time unless everyone works the same hours. We then fix three things the standard setup gets wrong. It ignores traffic when valuing a ride, it ignores hours when measuring fairness, and it never limits how much work one driver can be handed. After the fix, hourly pay between the two groups is almost equal (0.97\(\times\) instead of 1.62\(\times\)), the pay gap between groups drops by 99.6\%, no driver is left with no work at all, and we give up only 0.7\% of the total value delivered. This short paper explains the idea, the data we had to build, the method, and what we measured.
+\end{abstract}
+\noindent\textbf{Keywords:} \emph{ride-hailing, fairness for drivers, hourly pay, traffic-aware matching, reinforcement learning, New York City taxi data}
+
+\section{The problem in plain terms}
+A ride-hailing app receives ride requests and has to pick a driver for each one. If it only chases efficiency, a few drivers do very well and others barely earn anything. The usual answer is to add a fairness rule to the decision. The line of research we build on \cite{kang2024} measures fairness like this: look at every driver's total earnings for the week, and check how spread out those totals are. Less spread means fairer, they argue.
+
+Here is the catch. Imagine two drivers. One was online for 50 hours last week, the other for 15. This rule calls them perfectly fair if they finished the week with the same total. But to reach the same total in a third of the time, the second driver must have been handed much more valuable requests every hour. So the rule does not remove unfairness in pay. It creates unfairness, in the number that actually matters to a driver, which is how much they make per hour they work.
+
+\begin{tcolorbox}[colback=accent!6,colframe=accent!60,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt]
+\textbf{In one sentence}\; \emph{A rule that equalises weekly totals while ignoring hours worked has to create unequal hourly pay. We prove it, measure it, and fix it.}
+\end{tcolorbox}
+
+This is not a hypothetical worry. When we re-ran the existing method on our simulator, full-time drivers earned 1.64 per hour online and part-time drivers earned 2.67. That is 1.62\(\times\) more per hour for the group that worked less. Every efficiency-focused method we tested had the same problem, because all of them reason about weekly totals.
+
+\section{Three things the standard setup gets wrong}
+We found three places where the usual way of writing this problem down does not match how driving actually works. They are separate problems, so we can switch each fix on by itself and see exactly what it does. Section 6 reports that test.
+
+\subsection{Problem 1a: the value of a ride ignores traffic}
+The standard score for giving a request to a driver is: how far the passenger is going, minus how far the driver has to drive to reach them. Travel times are averaged into a single number for the whole month. The trouble is that a driver is paid by distance but spends time. Two kilometres in free-flowing traffic and two kilometres in gridlock pay the same, but they cost the driver very different amounts of their working day.
+
+We measured how big this effect is. Keeping the start and end points fixed and only changing the time of day, the slowest time takes 2.11\(\times\) longer than the fastest for a typical route, and up to 4.35\(\times\) longer in the worst case. Average traffic speed across the whole city changes by 2.22\(\times\) over a single day. We measured this on the 969 routes where we have enough trips to be confident. Flattening all of that into one average throws away the largest single reason why the same ride is worth more at one hour than another.
+
+Our fix is simple. When the paid part of the trip is slow, we count it as worth less. When the unpaid drive to the passenger is slow, we count it as costing more. The adjustment is just how slow things are right now compared with normal for that route, capped at a sensible range so that an hour with very few recorded trips cannot produce a nonsense value. If traffic happens to be exactly normal, our formula gives back the old one exactly; we checked this and the difference is zero. That matters, because it means the comparison in Section 6 is clean: the only thing that changed is the traffic adjustment.
+
+\subsection{Problem 1b: the fairness measure ignores hours worked}
+Instead of comparing weekly totals, we compare pay per hour: what a driver earned divided by the hours they were online. Drivers fall into two natural groups, full-time and part-time, so we split the unfairness into two parts: how unequal pay is between drivers inside the same group, and how unequal it is between the two groups. This split is ordinary arithmetic rather than a modelling choice, because the two parts always add back up to the total. Having them separate lets us push directly on the gap between full-time and part-time drivers, instead of hoping that one combined number happens to take care of it.
+
+\subsection{Problem 2: nothing limits how much work one driver is given}
+In the standard setup, nothing stops a driver being credited with two rides that overlap in time, as though they could be in two places at once. Because of that there is no real ceiling on how much work a single driver can be given, and the question "did this driver get a fair share of the work?" has no meaning.
+
+We add one rule: a request keeps a driver busy for the time it takes to reach the passenger plus the time to finish the trip. Now rides cannot overlap. That turns "how much of this driver's online time was actually spent working?" into a real number, and we even it out across drivers. We adjust for how much work was genuinely nearby first, so a driver who chose to be online at 4 a.m. in a quiet part of the city is not blamed for sitting idle.
+
+\section{Why this is built into the rule, not a bug we could patch}
+The pay inversion is not a tuning mistake. It follows from arithmetic, and the following short statement shows why.
+
+\begin{proposition}[equal weekly totals and equal hourly pay cannot both happen]
+Suppose two drivers were online for different numbers of hours. If they finish the week with the same total earnings, their hourly pay must be different. If instead they finish with the same hourly pay, their total earnings must be different. The only way both can be equal is if the two drivers worked exactly the same number of hours.
+\end{proposition}
+\begin{proof}
+Hourly pay is total earnings divided by hours worked. Call the two drivers' hours \(H_1\) and \(H_2\), with \(H_1 \neq H_2\). If both earn the same total \(o\), their hourly rates are \(o/H_1\) and \(o/H_2\), which are different because the hours are different. If instead both earn the same hourly rate \(r\), their totals are \(r H_1\) and \(r H_2\), which are different for the same reason.
+\end{proof}
+This cuts both ways, and we would rather say so plainly than have a reviewer find it. Because our method improves hourly pay, it has to look worse on the old yardstick, which is the spread of weekly totals. And it does: 1,639 against 657. That is not a failure of our method; it is the statement above being true. The real question is which of the two numbers a driver's living depends on, and that is pay per hour.
+
+\section{The data: what we were given, and what we had to build}
+We use New York City's official yellow-taxi trip records for March 2016 \cite{nyctlc}: 12,210,952 trips, 19 columns, 1.9 GB. We chose that month on purpose, for two reasons. It is the month used by the work we are critiquing, so the comparison is like-for-like. And it is the last full month where the city published exact GPS coordinates; after that they switched to fixed zones. Having real coordinates lets us decide how finely to divide the map by testing it, rather than being stuck with someone else's zones.
+
+But these records only describe trips. There is no driver identity, no record of who worked which hours, nothing about traffic, and no notion of a driver being busy. Every single thing our three problems are about is missing from the raw file, so we had to build it. That building work is a real part of the contribution, and Figure 1 shows the whole chain from raw file to results.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_pipeline.png}
+\caption{How we get from the raw file to the results. Boxes marked (built) did not exist in the source data. The raw records describe trips only, so we had to construct traffic conditions (needed for Problem 1a), a driver workforce with real working hours (needed for Problems 1b and 2), and a rule for when a driver is busy (needed for Problem 2) before any of the three could even be measured.}
+\label{fig:f1}
+\end{figure}
+Cleaning the file leaves 10,300,738 of the 12,210,952 trips, which is 84.36\%. It is worth one sentence on what we dropped, because almost all of it is geography rather than bad data. Keeping only trips inside Manhattan accounts for 10.75\% of the rows we removed. All the checks for nonsense records put together, such as impossible speeds or negative fares, remove only 0.21\%. We know this because we counted it on the whole file, not on a sample.
+
+\begin{table}[htbp]
+\centering
+\caption{What the raw data gave us, and what we built from it. Only the first row was handed to us; everything below it we had to construct. Every number here was measured by scanning the entire file, not estimated from a sample.}
+\label{tab:t1}
+\small
+\begin{tabular}{p{2.3cm}p{2.3cm}p{5.3cm}p{4.6cm}}
+\toprule
+What it is & Size & What it contains & Why we need it \\
+\midrule
+Raw records (given) & 12,210,952 \(\times\) 19 & New York yellow taxi trips, March 2016 & our only input \\
+Cleaned trips & 10,300,738 trips & 84.36\% of the original, each matched to a point on our map & everything below is measured from this \\
+Map points & 87 places & a 1.11 km grid over Manhattan, covering 99.98\% of all trips & we chose the grid size by testing it \\
+Distance table & 87 \(\times\) 87 & driving distance between every pair of places & needed to value every possible ride \\
+Traffic table & 87 \(\times\) 87 \(\times\) 48 & travel time for each route, for each hour of a weekday and a weekend day & this is what makes Problem 1a fixable \\
+Past and future traffic & two more of the same & split at the test week, so the predictor never sees the week it is tested on & stops the model peeking at the answer \\
+Demand table & 87 \(\times\) 87 \(\times\) 744 & how many requests on each route each hour, 10,300,738 in total & used to predict demand and place drivers \\
+Driver workforce & 200 drivers & 76 full-time averaging 46.4 hours a week, 124 part-time averaging 14.0 & Problems 1b and 2 are about hours, so we had to invent them \\
+\bottomrule
+\end{tabular}
+\end{table}
+Two details are worth a moment, because they are what make the data trustworthy. First, we checked our distance table against a fact we did not tune it to. Dividing real driving distance by straight-line distance gives 1.320 on our data, and published figures for Manhattan put it at about 1.3. Getting that right by accident would be unlikely. Second, we built three traffic tables instead of one. The simulator uses the full month as the truth. The prediction model is only ever shown data from before the test week, and is then scored on the week we held back. Without keeping these apart, our traffic result would just be the model reading the answer off the test data. For the record, the predictor scores 6.46 against 8.86 for simply guessing "the same as last hour", and when predicting how bad traffic will be it is off by 0.0826 on average.
+
+One honest caveat about the traffic table. Only 13.5\% of its entries come straight from enough real trips to measure directly. The rest we fill in, either by scaling that route's own average up or down for the time of day, or, where we have almost nothing for a route, by dividing its distance by the typical city speed at that hour. That may sound thin, but the entries we measured directly are the ones that matter, because they cover 90.7\% of the journeys people actually take. In other words, the routes we know best are the busy ones, and the gaps are on routes almost nobody uses.
+
+We had to simulate the drivers, because no public dataset says who drove when. We create 200 drivers working realistic back-to-back shifts: 76 full-time averaging 46.4 hours a week and 124 part-time averaging 14.0 hours, so the full-timers work 3.32\(\times\) as much. We also tune how many requests arrive so that drivers are busy roughly 60 percent of the time. That tuning matters: if we flood them with requests everyone is busy all the time, and the measurement for Problem 2 stops meaning anything.
+
+\section{How our method works}
+We keep the same learning system as the original work, where a set of software agents learn from experience which driver should get which request, and we change only what they are trying to achieve. The score for a possible driver-and-request pairing becomes:
+
+\begin{equation}\label{eq:obj}
+\mathrm{score} \;=\; \sum_v u_v \;-\; \omega_\rho\big[\lambda_w \mathrm{Var}_{\text{within}}(\rho) + \lambda_b \mathrm{Var}_{\text{between}}(\rho)\big] \;-\; \omega_\nu \lambda_\nu \mathrm{Var}(\nu)
+\end{equation}
+In words: add up the value of the rides, then subtract a penalty for unequal hourly pay, counted separately inside groups and between groups, and subtract a second penalty for unequal chances to work. The \(\lambda\) values say how much we care about each kind of fairness. The \(\omega\) values are only there to put value and fairness on a comparable scale, since they are measured in different units. Three practical points are what make this work in reality rather than just on paper.
+
+\begin{itemize}
+  \item \textbf{The system can actually see the fairness we ask it to improve.} If an agent only knows where a driver is, it has no way of knowing that driver is behind on pay. So we also tell it the time of day and roughly how far behind that driver currently is. Without this, the fairness penalty is just noise the agent cannot act on.
+  \item \textbf{The fairness arithmetic is exact, not approximated.} To score every possible pairing at every moment, we need to know how much one assignment changes overall unfairness. We worked that out as a direct formula instead of recalculating everything from scratch, and checked it against the slow full calculation. They agree to about fifteen decimal places, so the speed-up costs no accuracy.
+  \item \textbf{The importance weights are calculated, not guessed.} Ride value and unfairness are measured in different units, so a hand-picked weight quietly decides the outcome. We set each scale factor from the typical size of one assignment's effect, and then tested a range of settings for how much fairness to ask for.
+\end{itemize}
+\section{Results}
+Every run covers seven days with 200 drivers, on data the system never learned from. We compare against our own reproduction of the existing method, plus four other approaches from the literature. Table 2 is the main result.
+
+\begin{table}[htbp]
+\centering
+\caption{Main comparison over seven days with 200 drivers. \emph{Total value} is how much useful driving got done, so higher is better. \emph{Pay gap} is part-time hourly pay divided by full-time hourly pay: 1.00 means the two groups are paid equally per hour, and above 1.00 means part-time drivers are paid more per hour than full-time drivers. The three \emph{spread} and \emph{gap} columns measure inequality, so lower is fairer. \emph{Idle} counts drivers who got no work at all. Best value in each column is in bold.}
+\label{tab:t2}
+\footnotesize
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & Total value & Requests served & Pay gap & Pay spread & Group gap & Work spread & Idle \\
+\midrule
+Greedy (efficiency only) & \textbf{11,708} & 0.780 & 1.84\(\times\) & 1.809 & 0.5297 & 0.0202 & 1 \\
+REASSIGN \cite{xu2018} & 11,437 & \textbf{0.799} & 1.62\(\times\) & 1.439 & 0.3060 & 0.0214 & 2 \\
+LAF \cite{shi2021} & 11,704 & 0.796 & 1.91\(\times\) & 1.641 & 0.5973 & 0.0216 & 1 \\
+Balance Ride-Pooling \cite{lesmana2019} & 10,373 & 0.687 & 1.62\(\times\) & 1.238 & 0.2516 & 0.0140 & \textbf{0} \\
+Existing method \cite{kang2024} (our reproduction) & 10,221 & 0.646 & 1.62\(\times\) & 1.251 & 0.2473 & 0.0129 & 1 \\
+\textbf{Ours (all three fixes)} & 10,145 & 0.627 & \textbf{0.97\(\times\)} & \textbf{0.446} & \textbf{0.0011} & \textbf{0.0081} & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Reading the bottom row against the row above it: the spread in hourly pay falls by 64.4\%. The gap between full-time and part-time drivers falls by 99.6\%. The spread in how busy drivers are falls by 37.7\%. A standard inequality score, the Gini coefficient of hourly pay, falls by 23.4\%. The part-time pay advantage drops from 1.62\(\times\) to 0.97\(\times\), which means the two groups are within a few percent of equal pay per hour. The number of drivers who got no work at all goes from 1 to 0, and the worst-off driver goes from earning literally nothing to 0.37. The cost of all this is 0.7\% of the total value delivered.
+
+That cost is the trade we are making, and it is a small one. Giving up less than one percent of efficiency buys a 99.6\% cut in the pay gap between the two groups. Figure 2 shows the same story method by method. The left panel is the pay inversion that every other method has and ours removes, the middle panel is the gap between groups, and the right panel is fairness in how much work drivers actually get.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_gaps_by_method.png}
+\caption{Left: hourly pay for each group. Every existing method pays part-time drivers more per hour than full-time drivers, shown by the orange bar standing above the blue one. Ours is the only method where the two bars are level. Middle: how big the pay gap between the two groups is, which our method almost removes. Right: how unevenly work is shared out, before and after allowing for how much work was actually available to each driver.}
+\label{fig:f2}
+\end{figure}
+\subsection{What each fix contributes on its own}
+Because the three problems are separate, we can show which fix did what instead of just taking credit for the total. Table 3 switches each one on by itself, always starting from the same baseline. The pattern surprised us. One note on reading it: Table 3 comes from a separate set of carefully controlled runs where only one thing changes at a time, so its baseline is not the same run as the one in Table 2. Percentages should be compared within a table, not across the two.
+
+\begin{table}[htbp]
+\centering
+\caption{What each fix does on its own, all starting from the same baseline. Traffic-awareness on its own buys efficiency but makes pay less fair. Hourly-pay fairness on its own fixes pay for almost nothing. Together they do both.}
+\label{tab:t3}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+What is switched on & Total value & Change in value & Pay gap & Pay spread & Group gap \\
+\midrule
+Existing method (baseline) & 10,508 & --- & 1.93\(\times\) & 1.017 & 0.4875 \\
++ traffic awareness only & 11,065 & +5.3\% & 1.88\(\times\) & 1.509 & 0.5027 \\
++ hourly-pay fairness only & 10,457 & -0.5\% & 0.97\(\times\) & 0.193 & 0.0011 \\
++ both of the above & 11,007 & +4.7\% & 0.96\(\times\) & 0.364 & 0.0014 \\
++ fair access to work only & 10,375 & -1.3\% & 1.71\(\times\) & 0.683 & 0.3102 \\
+\textbf{+ all three fixes} & 10,819 & +3.0\% & 0.97\(\times\) & 0.388 & 0.0012 \\
+\bottomrule
+\end{tabular}
+\end{table}
+Three lessons come out of this table. First, traffic awareness on its own raises value by +5.3\% but makes pay fairness 1.48\(\times\) \emph{worse}. A better idea of what a ride is worth, with no fairness correction alongside it, simply funnels the good rides to whoever is already doing well. Second, hourly-pay fairness on its own pulls the part-time advantage from 1.93\(\times\) down to 0.97\(\times\) and cuts the gap between groups by 99.8\%, at a cost of only -0.5\% in value. That is the cheapest fairness fix we measured anywhere. Third, switching all three on keeps the efficiency gain (+3.0\%) \emph{and} the equal pay. That combination is what we would lead with in the full paper.
+
+\subsection{The unfairness builds up over the week}
+A claim about long-run fairness has to be checked over the long run, not on a single day. Looking at the seven days one at a time, the pay gap between the two groups under the existing rule grows from 0.0150 on day one to 0.2473 by day seven. In other words it gets 16.5 times worse as the week goes on. Under our method it barely moves, from 0.0004 to 0.0011. By day seven the existing rule's gap is 234 times larger than ours. The reason is exactly the statement in Section 3: a rule that rewards equal weekly totals keeps steering the good requests towards whoever worked the fewest hours, and that effect piles up day after day.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig4_horizon.png}
+\caption{Fairness measured over one day, two days, and so on up to a week. Left: the existing work's own yardstick, the spread of weekly totals, where our method is expected to look worse for the reason given in Section 3. Middle: the spread in hourly pay. Right: the gap between full-time and part-time drivers, which keeps growing under the existing rule and stays flat under ours.}
+\label{fig:f3}
+\end{figure}
+\subsection{The result does not depend on one lucky setting}
+A fairness result that only shows up at one exact setting is not really a result. So we tried 20 different combinations of the three importance weights, with both fixes switched on in every single one. 12 of the 20 beat our reproduction of the existing method on all six measures at the same time. That means the setting we report sits inside a broad region that works, rather than balancing on a knife edge. The best combination in the sweep got the part-time pay advantage to 0.99\(\times\) while delivering a total value of 11,211, which is +6.7\% above the baseline. Fairer and more efficient at once.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_sweep_pareto.png}
+\caption{Each dot is one of the 20 weight settings we tried. Down and to the right is better. Both fixes are switched on in every dot, so the spread shows how much the settings matter, not whether the method is turned on.}
+\label{fig:f4}
+\end{figure}
+\subsection{Checking the result holds up}
+We repeated the whole comparison with three different random starting conditions, and again with value measured in money instead of distance. The conclusion never changes. Across the three runs the part-time pay advantage goes from the 1.83 to 1.86 range under the existing rule down to 0.95 to 0.97 under ours, while total value stays within about two percent. Switching to money barely moves the number, which is what we would expect, because a ratio has no units for the change to affect.
+
+\section{What the full paper still needs}
+This is a progress report, not the finished paper. Everything above is measured rather than argued, and every table and figure is generated automatically from the result files, so no number in this document was typed in by hand. Four additions would make the conference version considerably stronger, listed with the most important first.
+
+\begin{enumerate}
+  \item \textbf{Test a second city.} Every number here comes from Manhattan. Repeating the study somewhere with a different traffic pattern would show that we are describing ride-hailing in general, not one unusual island. This is the biggest hole in the current evidence and the first thing we want to do next.
+  \item \textbf{Vary the mix of full-time and part-time drivers.} We had to invent the working hours, because no public dataset records them. Our proof says the problem gets larger the more unequal the hours are, so we should test a range of splits instead of one fixed one. We expect the effect to fade towards nothing as hours become equal, and showing that curve would turn an assumption into evidence.
+  \item \textbf{Translate the result into money.} Our value units are not dollars. Converting the change in hourly pay into something like "this much more per year for a full-time driver" would make the point land for readers who do not care about statistics.
+  \item \textbf{Place the work properly against related research.} Fairness in matching problems is a large field, and at the moment we mainly cite the work we build on directly. The full version needs to compare against hours-aware fairness research from outside ride-hailing, where the same idea turns up under different names.
+\end{enumerate}
+On where to submit: this is a criticism of existing work plus a fix, supported by a short proof and a careful set of experiments. That suits the applied track at a venue like ECML PKDD or KDD, or a fairness venue such as FAccT. The LaTeX source in this folder can be switched between those formats by changing a single line.
+
+\section{Summary}
+Existing work judges fairness to drivers by how equal their weekly total earnings are. We showed that this actually creates unfair hourly pay instead of fixing it. We proved that equal totals and equal hourly pay cannot both be achieved once drivers work different hours. And we measured a 1.62\(\times\) hourly pay advantage for part-time drivers in our reproduction of that method. We then fixed three things: traffic is now taken into account when valuing a ride, hours worked are now taken into account when measuring fairness, and there is now a limit on how much work a single driver can be handed. After the fix the part-time advantage falls to 0.97\(\times\), the pay gap between the two groups falls by 99.6\%, no driver is left with no work, and the cost is 0.7\% of total value. The result holds up across different random starting conditions, across two different ways of measuring value, and in 12 of the 20 weight settings we tried.
+
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

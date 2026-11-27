@@ -1,0 +1,65 @@
+{
+  "id": "nyc",
+  "name": "New York City",
+  "country": "USA",
+  "kind": "real",
+  "pipeline": "research",
+  "source": "NYC TLC Yellow Taxi Trip Records, March 2016 (the thesis data)",
+  "source_url": "https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page",
+  "description": "Manhattan yellow-taxi trips from March 2016, the city the thesis was done on. The app runs exactly the research scenario here.",
+  "currency": "$",
+  "currency_code": "USD",
+  "timezone": "America/New_York",
+  "epoch": "2016-03-01T00:00:00",
+  "data_start": "2016-03-01",
+  "data_end": "2016-04-01",
+  "train_week": [
+    "2016-03-18",
+    "2016-03-25"
+  ],
+  "test_week": [
+    "2016-03-25",
+    "2016-04-01"
+  ],
+  "slot_minutes": 5,
+  "n_nodes": 87,
+  "center": [
+    40.75457,
+    -73.98071
+  ],
+  "zoom": 12.3,
+  "bbox": [
+    -74.02,
+    40.7,
+    -73.93,
+    40.88
+  ],
+  "grid_rotation_deg": 29.0,
+  "fare_per_km": 3.9541900157928467,
+  "tariff": {
+    "base": 2.5,
+    "per_km": 1.55,
+    "per_min": 0.3,
+    "min_fare": 3.0,
+    "driver_share": 0.75
+  },
+  "config_overrides": {},
+  "fleet": {
+    "n_drivers": 200,
+    "source": "simulated by the research driver model (the taxi data has no driver id)"
+  },
+  "stats": {
+    "trips_kept": 10300738,
+    "trips_test_week": 2231191,
+    "trips_train_week": 2324899,
+    "od_pairs_observed_pct": 80.76,
+    "tt_direct_cells_pct": 13.46,
+    "trips_raw": 12210952
+  },
+  "limitations": [
+    "The taxi data has no driver id, so the drivers and their shifts are simulated by the research driver model.",
+    "Zones are the research's 1.1 km grid cells; their names are the nearest neighbourhood, not official boundaries.",
+    "Requests are a thinned sample of real 2016 trips, sized so the fleet faces about 60% load.",
+    "Cars move along simple straight-line paths on the map; travel times come from the trip data."
+  ]
+}

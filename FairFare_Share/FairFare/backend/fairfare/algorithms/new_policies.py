@@ -1,0 +1,224 @@
+"""New allocation rules for the app (docs/specs/algorithms.md, section 1).
+
+Every rule follows the research policy protocol (``reset(scenario)``,
+``assign(ctx) -> (a, 2)`` pairs of (request row, driver column)), plus the two
+app hooks ``sync(state)`` and ``explain_candidates(ctx, row)``. Importing this
+module registers them in :mod:`fairfare.algorithms.registry`.
+
+* ``nearest``         the closest free driver, request by request.
+* ``ours_hungarian``  FairFare's learned scores solved as one optimal matching
+                      (learned values + KM matching, the DiDi KDD 2018 idea).
+
+Matchings reuse the research ``ltf.methods.classical._hungarian``. Pairs that
+may not be matched (infeasible, or not worth anything) get weight 0 there, so
+the result is the true maximum-weight matching over the allowed pairs: a pair
+of weight 0 is the same as leaving the request and the driver unmatched.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from . import registry as R
+
+EPS = 1e-12
+
+
+def _empty() -> np.ndarray:
+    return np.empty((0, 2), np.int64)
+
+
+def _as_pairs(pairs) -> np.ndarray:
+    return np.asarray(pairs, np.int64).reshape(-1, 2)
+
+
+def _optimal_matching(weight: np.ndarray, allowed: np.ndarray) -> list[tuple[int, int]]:
+    """Maximum-total-weight matching over the allowed pairs with weight > 0.
+
+    Disallowed and non-positive pairs get weight 0 and every cell is offered
+    to the research Hungarian routine, which then drops weight-0 pairs. (Marking
+    them infeasible instead would make it prefer *more* pairs over a higher
+    total, which is not what "best total" means.)
+    """
+    from ltf.methods.classical import _hungarian
+
+    w = np.where(allowed, np.asarray(weight, float), 0.0)
+    w = np.where(w > 0.0, w, 0.0)
+    if not (w > 0.0).any():
+        return []
+    return _hungarian(w, np.ones(w.shape, bool), require_positive=True)
+
+
+class _Rule:
+    """Shared plumbing: settings, reset, and explanation rows."""
+
+    name = "rule"
+    score_label = "score"
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.slot_hours = cfg.time.slot_minutes / 60.0
+        self._dist = None
+
+    def reset(self, scenario) -> None:
+        graph = getattr(scenario, "graph", None)
+        self._dist = None if graph is None else np.asarray(graph.dist)
+
+    def sync(self, state) -> None:
+        """Nothing to rebuild: the rule reads what happened from the context."""
+
+    # -- helpers ----------------------------------------------------------
+    def _pickup_km(self, ctx, rows, cols) -> np.ndarray | None:
+        if self._dist is None:
+            return None
+        return np.asarray(self._dist[ctx.drv_node[cols], ctx.req_o[rows]], float)
+
+    def _rows(self, ctx, row, ci, score, tiebreak=None, extra=None) -> list[dict]:
+        """Registry-shaped explanation rows: value = score, no penalty parts."""
+        ri = np.full(len(ci), int(row))
+        u = np.asarray(ctx.utility[ri, ci], float)
+        km = self._pickup_km(ctx, ri, ci)
+        tb = u if tiebreak is None else tiebreak
+        order = sorted(range(len(ci)), key=lambda k: (-score[k], -tb[k], int(ci[k])))
+        out = []
+        for k in order:
+            c = int(ci[k])
+            gid = int(ctx.drv_idx[c])
+            r = {"driver_col": c, "driver_id": gid, "value": float(score[k]),
+                 "pay_penalty": 0.0, "pay_within": 0.0, "pay_between": 0.0,
+                 "access_penalty": 0.0, "future": 0.0, "score": float(score[k]),
+                 "occupancy_slots": int(ctx.occupancy[row, c]),
+                 "group": int(ctx.group[gid]), "score_label": self.score_label,
+                 "utility": float(u[k])}
+            if km is not None:
+                r["pickup_km"] = float(km[k])
+            for key, vals in (extra or {}).items():
+                v = vals[k]
+                r[key] = bool(v) if isinstance(v, (bool, np.bool_)) else float(v)
+            out.append(r)
+        return out
+
+
+# --------------------------------------------------------------------------
+# nearest
+# --------------------------------------------------------------------------
+class NearestPolicy(_Rule):
+    """The closest free driver, request by request (how ride apps started).
+
+    Requests are served in arrival order (row order). Each takes the free
+    feasible driver with the smallest pickup distance
+    ``graph.dist[driver node, pickup]``; ties go to the higher value. It
+    assigns even when the value is low or negative: distance is all it sees.
+    """
+
+    name = "Nearest driver"
+    score_label = "minus pickup distance (km): closer is better"
+
+    def _check(self):
+        if self._dist is None:
+            raise RuntimeError("reset the policy with a scenario (it needs the road graph)")
+
+    def assign(self, ctx) -> np.ndarray:
+        if ctx.m == 0 or ctx.k == 0:
+            return _empty()
+        self._check()
+        free = np.ones(ctx.k, bool)
+        pairs = []
+        for i in range(ctx.m):
+            ci = np.flatnonzero(ctx.feasible[i] & free)
+            if len(ci) == 0:
+                continue
+            km = self._pickup_km(ctx, np.full(len(ci), i), ci)
+            u = np.asarray(ctx.utility[i, ci], float)
+            j = int(ci[np.lexsort((ci, -u, km))[0]])
+            pairs.append((i, j))
+            free[j] = False
+        return _as_pairs(pairs)
+
+    def explain_candidates(self, ctx, row: int) -> list[dict]:
+        self._check()
+        ci = np.flatnonzero(ctx.feasible[row])
+        if len(ci) == 0:
+            return []
+        km = self._pickup_km(ctx, np.full(len(ci), int(row)), ci)
+        return self._rows(ctx, row, ci, -km)
+
+
+# --------------------------------------------------------------------------
+# ours_hungarian
+# --------------------------------------------------------------------------
+def _momaql_class():
+    from ltf.methods.momaql import MOMAQL
+
+    class OursHungarian(MOMAQL):
+        """FairFare's learned scores, solved as one optimal matching per batch.
+
+        The DiDi idea (Xu et al., KDD 2018): learned values plus Kuhn-Munkres
+        matching. Every feasible pairing gets FairFare's score at the start of
+        the batch (``MOMAQL._score``: value minus pay and access penalties plus
+        the learned future value), the matching with the largest total score is
+        taken, pairs with score <= 0 are dropped, and the fairness trackers move
+        for the chosen pairs exactly as ``MOMAQL.assign`` moves them.
+
+        A MOMAQL subclass, so ``registry.explain`` and ``registry.resync``
+        treat it exactly like ``ours``. Training (``learn=True``) keeps the
+        research update.
+        """
+
+        def assign(self, ctx, learn: bool = False) -> np.ndarray:
+            if learn:
+                return super().assign(ctx, learn=True)
+            if ctx.m == 0 or ctx.k == 0:
+                return _empty()
+            ri, ci = np.nonzero(ctx.feasible)
+            if len(ri) == 0:
+                return _empty()
+            score = self._score(ctx, ri, ci)[0]
+            S = np.zeros((ctx.m, ctx.k))
+            S[ri, ci] = score
+            pairs = _optimal_matching(S, ctx.feasible)
+            for bi, bj in pairs:
+                v = int(ctx.drv_idx[bj])
+                self._tr_fair.apply(v, float(self._increment(
+                    np.array([v]), np.array([ctx.utility[bi, bj]]))[0]))
+                self._tr_util.apply(v, float(ctx.occupancy[bi, bj]) / self._online[v])
+            return _as_pairs(pairs)
+
+    return OursHungarian
+
+
+_OURS_HUNGARIAN = None
+
+
+def ours_hungarian_class():
+    global _OURS_HUNGARIAN
+    if _OURS_HUNGARIAN is None:
+        _OURS_HUNGARIAN = _momaql_class()
+    return _OURS_HUNGARIAN
+
+
+def make_ours_hungarian(cfg, n_nodes: int):
+    """An untrained ``ours`` agent (same settings as ``registry.new_momaql``)
+    that matches each batch optimally."""
+    base = R.new_momaql("ours", cfg, n_nodes)
+    cls = ours_hungarian_class()
+    agent = cls.__new__(cls)
+    agent.__dict__.update(base.__dict__)
+    agent.name = "Ours + optimal matching"
+    return agent
+
+
+# --------------------------------------------------------------------------
+# factories and registration
+# --------------------------------------------------------------------------
+def _nearest(cfg, scenario, models_dir=None, allow_untrained=False):
+    return NearestPolicy(cfg)
+
+
+def _ours_hungarian(cfg, scenario, models_dir=None, allow_untrained=False):
+    agent = make_ours_hungarian(cfg, scenario.n_nodes)
+    R.load_value_table(agent, "ours", models_dir, allow_untrained)
+    return agent
+
+
+R.register("nearest", _nearest)
+R.register("ours_hungarian", _ours_hungarian)

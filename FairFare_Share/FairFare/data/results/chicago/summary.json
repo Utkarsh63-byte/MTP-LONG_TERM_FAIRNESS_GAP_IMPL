@@ -1,0 +1,41 @@
+{
+ "city": "chicago",
+ "created": "2026-11-15T20:08:54",
+ "unit": "money",
+ "episodes": 60,
+ "algorithms": [
+  "nearest",
+  "greedy_eff",
+  "greedy",
+  "reassign",
+  "laf",
+  "brp",
+  "kang",
+  "ours",
+  "ours_hungarian"
+ ],
+ "skipped": {},
+ "fleet": "base fleet, no demo personas",
+ "dispatch": "train tables (trips before the test week)",
+ "world": "all trips",
+ "seconds": {
+  "nearest": 0.29,
+  "greedy_eff": 0.31,
+  "greedy": 0.36,
+  "reassign": 0.47,
+  "laf": 0.27,
+  "brp": 0.62,
+  "kang": 0.64,
+  "ours": 0.83,
+  "ours_hungarian": 0.5
+ },
+ "notes": [
+  "Full test week 2019-03-25 to 2019-03-31: 200 drivers, 7,422 requests (sample rate 0.0315, offered load 0.60).",
+  "Value (what the rules balance, the thesis measure): $3.58 per loaded km, less in heavy traffic, minus the empty drive to the pickup at the same rate.",
+  "Pay (what drivers take home): 75% of the fare from the city tariff.",
+  "The dispatcher decides on travel tables built only from trips before the test week; what really happens uses tables built from every trip.",
+  "Pay per hour counts drivers with at least 2 hours online, as in the thesis metrics.",
+  "Learned rules use value tables trained for 60 episodes on the training week and a seasonal-naive forecast week."
+ ],
+ "research_reference": null
+}

@@ -1,0 +1,142 @@
+[
+ {
+  "name": "UB City",
+  "lat": 12.9716,
+  "lon": 77.596,
+  "node_id": 0,
+  "kind": "shopping"
+ },
+ {
+  "name": "Orion Mall",
+  "lat": 13.011,
+  "lon": 77.555,
+  "node_id": 15,
+  "kind": "shopping"
+ },
+ {
+  "name": "Phoenix Marketcity",
+  "lat": 12.9975,
+  "lon": 77.6965,
+  "node_id": 37,
+  "kind": "shopping"
+ },
+ {
+  "name": "IISc",
+  "lat": 13.0219,
+  "lon": 77.5671,
+  "node_id": 15,
+  "kind": "university"
+ },
+ {
+  "name": "Bangalore Palace",
+  "lat": 12.9988,
+  "lon": 77.5921,
+  "node_id": 42,
+  "kind": "landmark"
+ },
+ {
+  "name": "Forum Mall",
+  "lat": 12.9346,
+  "lon": 77.6113,
+  "node_id": 2,
+  "kind": "shopping"
+ },
+ {
+  "name": "Infosys Electronic City",
+  "lat": 12.85,
+  "lon": 77.665,
+  "node_id": 6,
+  "kind": "business"
+ },
+ {
+  "name": "Vidhana Soudha",
+  "lat": 12.9794,
+  "lon": 77.5907,
+  "node_id": 24,
+  "kind": "landmark"
+ },
+ {
+  "name": "Lalbagh",
+  "lat": 12.9507,
+  "lon": 77.5848,
+  "node_id": 18,
+  "kind": "park"
+ },
+ {
+  "name": "Cubbon Park",
+  "lat": 12.9763,
+  "lon": 77.5929,
+  "node_id": 0,
+  "kind": "park"
+ },
+ {
+  "name": "KSR Bengaluru City Station",
+  "lat": 12.9784,
+  "lon": 77.5694,
+  "node_id": 1,
+  "kind": "station"
+ },
+ {
+  "name": "Majestic Bus Station",
+  "lat": 12.9774,
+  "lon": 77.5728,
+  "node_id": 1,
+  "kind": "station"
+ },
+ {
+  "name": "Kempegowda International Airport",
+  "lat": 13.1986,
+  "lon": 77.7066,
+  "node_id": 14,
+  "kind": "airport"
+ },
+ {
+  "name": "Manyata Tech Park",
+  "lat": 13.045,
+  "lon": 77.62,
+  "node_id": 41,
+  "kind": "business"
+ },
+ {
+  "name": "ITPL",
+  "lat": 12.9871,
+  "lon": 77.7366,
+  "node_id": 39,
+  "kind": "business"
+ },
+ {
+  "name": "M. Chinnaswamy Stadium",
+  "lat": 12.9788,
+  "lon": 77.5996,
+  "node_id": 0,
+  "kind": "stadium"
+ },
+ {
+  "name": "NIMHANS",
+  "lat": 12.943,
+  "lon": 77.596,
+  "node_id": 8,
+  "kind": "hospital"
+ },
+ {
+  "name": "Manipal Hospital Old Airport Road",
+  "lat": 12.9583,
+  "lon": 77.6487,
+  "node_id": 25,
+  "kind": "hospital"
+ },
+ {
+  "name": "Christ University",
+  "lat": 12.9343,
+  "lon": 77.606,
+  "node_id": 8,
+  "kind": "university"
+ },
+ {
+  "name": "Embassy GolfLinks",
+  "lat": 12.955,
+  "lon": 77.641,
+  "node_id": 25,
+  "kind": "business"
+ }
+]

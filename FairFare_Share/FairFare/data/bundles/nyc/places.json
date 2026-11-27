@@ -1,0 +1,163 @@
+[
+ {
+  "name": "Times Square",
+  "lat": 40.758,
+  "lon": -73.9855,
+  "kind": "landmark",
+  "node_id": 2
+ },
+ {
+  "name": "Grand Central Terminal",
+  "lat": 40.7527,
+  "lon": -73.9772,
+  "kind": "station",
+  "node_id": 0
+ },
+ {
+  "name": "Penn Station",
+  "lat": 40.7506,
+  "lon": -73.9935,
+  "kind": "station",
+  "node_id": 4
+ },
+ {
+  "name": "Empire State Building",
+  "lat": 40.7484,
+  "lon": -73.9857,
+  "kind": "landmark",
+  "node_id": 1
+ },
+ {
+  "name": "Columbus Circle",
+  "lat": 40.7681,
+  "lon": -73.9819,
+  "kind": "landmark",
+  "node_id": 3
+ },
+ {
+  "name": "Wall Street",
+  "lat": 40.706,
+  "lon": -74.009,
+  "kind": "business",
+  "node_id": 30
+ },
+ {
+  "name": "Union Square",
+  "lat": 40.7359,
+  "lon": -73.9911,
+  "kind": "park",
+  "node_id": 10
+ },
+ {
+  "name": "Washington Square Park",
+  "lat": 40.7308,
+  "lon": -73.9973,
+  "kind": "park",
+  "node_id": 10
+ },
+ {
+  "name": "Rockefeller Center",
+  "lat": 40.7587,
+  "lon": -73.9787,
+  "kind": "business",
+  "node_id": 0
+ },
+ {
+  "name": "The Met",
+  "lat": 40.7794,
+  "lon": -73.9632,
+  "kind": "landmark",
+  "node_id": 22
+ },
+ {
+  "name": "Columbia University",
+  "lat": 40.8075,
+  "lon": -73.9626,
+  "kind": "university",
+  "node_id": 34
+ },
+ {
+  "name": "Chelsea Market",
+  "lat": 40.7424,
+  "lon": -74.006,
+  "kind": "shopping",
+  "node_id": 14
+ },
+ {
+  "name": "One World Trade Center",
+  "lat": 40.7127,
+  "lon": -74.0134,
+  "kind": "landmark",
+  "node_id": 25
+ },
+ {
+  "name": "Apollo Theater",
+  "lat": 40.81,
+  "lon": -73.95,
+  "kind": "landmark",
+  "node_id": 44
+ },
+ {
+  "name": "Lincoln Center",
+  "lat": 40.7725,
+  "lon": -73.9835,
+  "kind": "landmark",
+  "node_id": 15
+ },
+ {
+  "name": "Madison Square Garden",
+  "lat": 40.7505,
+  "lon": -73.9934,
+  "kind": "stadium",
+  "node_id": 4
+ },
+ {
+  "name": "Port Authority Bus Terminal",
+  "lat": 40.757,
+  "lon": -73.9903,
+  "kind": "station",
+  "node_id": 4
+ },
+ {
+  "name": "NYU Langone Hospital",
+  "lat": 40.7421,
+  "lon": -73.9739,
+  "kind": "hospital",
+  "node_id": 12
+ },
+ {
+  "name": "Mount Sinai Hospital",
+  "lat": 40.79,
+  "lon": -73.9526,
+  "kind": "hospital",
+  "node_id": 46
+ },
+ {
+  "name": "Hudson Yards",
+  "lat": 40.7539,
+  "lon": -74.0016,
+  "kind": "business",
+  "node_id": 33
+ },
+ {
+  "name": "SoHo shops",
+  "lat": 40.7233,
+  "lon": -74.003,
+  "kind": "shopping",
+  "node_id": 21
+ },
+ {
+  "name": "New York University",
+  "lat": 40.7295,
+  "lon": -73.9965,
+  "kind": "university",
+  "node_id": 11
+ },
+ {
+  "name": "Bethesda Terrace, Central Park",
+  "lat": 40.774,
+  "lon": -73.9708,
+  "kind": "park",
+  "node_id": 31
+ }
+]

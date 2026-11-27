@@ -1,0 +1,19 @@
+# FairFare backend - its own venv (FairFare/.venv), separate from the research venv.
+#   python3 -m venv FairFare/.venv          (Python 3.12 or newer; tested with 3.14 and 3.12)
+#   FairFare/.venv/bin/pip install -r FairFare/requirements.txt
+#
+# Numeric stack pinned to the research versions so the reused `ltf` code
+# produces bit-identical results inside the app.
+numpy==2.5.2
+pandas==3.0.5
+pyarrow==25.0.1
+scipy==1.18.0
+# web backend (the versions the app was tested with)
+fastapi==0.162.7
+uvicorn==0.54.0
+websockets==17.4
+httpx==0.28.1
+# time zones for zoneinfo on systems without a time-zone database (Windows)
+tzdata==2026.6
+# tests
+pytest==9.2.0
